@@ -23,20 +23,24 @@ A failed delivery to billing is retried for about a day before the event is dead
 
 ## Reconciliation
 
-Continuous jobs detect:
+Two kinds of jobs keep the ledger consistent.
+
+Sweeps run every minute and create what is missing. They materialize subscription grants and paid top-up sources, and apply subscription credit revocations. Materialization is idempotent, so a missed grant or a paid top-up invoice without a credit source is created on the next run.
+
+A daily audit runs at 03:30 UTC. For every organization with credit activity in the last 24 hours it runs the same read-only checks as the acceptance audit below:
 
 - source remaining amount that disagrees with immutable allocations;
 - successful consumes missing allocations or an outbox row;
 - denied consumes with side effects;
-- missing billing events;
-- missing subscription grants;
-- paid top-up invoices without a credit source.
+- missing or stuck billing events.
+
+The daily audit reports findings to Nozle operators and never repairs data. Nozle support reviews each finding and fixes it with the repairs below.
 
 Repairs use idempotent materialization or explicit compensating operations. They never rewrite historical ledger rows.
 
 ## Acceptance audit
 
-Use Nozle's read-only credit audit tooling to check source balances against allocations, operation totals, rate arithmetic, delivery envelopes, tenant ownership, publication, and reconciliation. It exits nonzero on drift and never repairs data.
+The daily audit above runs these checks automatically. Operators can also run Nozle's read-only credit audit tooling on demand to check source balances against allocations, operation totals, rate arithmetic, delivery envelopes, tenant ownership, publication, and reconciliation. It exits nonzero on drift and never repairs data.
 
 Run it after the canary settle window and retain the JSON report. See [Credit
 Rollout and Acceptance](/guides/credits/rollout).
