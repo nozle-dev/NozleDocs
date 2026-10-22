@@ -1,0 +1,186 @@
+---
+title: "Quotes"
+description: "List and retrieve quotes, and list the versions of a quote. Shared rules for the quotes, order forms and orders API."
+api: "GET https://api.nozle.app/core/api/v1/quotes"
+---
+
+Base URL: `https://api.nozle.app/core/api/v1`.
+
+A quote is a priced offer for one customer: a one-off charge, a new subscription, or a change to a subscription the customer already has. Quotes are the sales-quote (CPQ) objects behind the **Quotes** screens in the dashboard. They are not the `quote_id` returned by `POST /subscriptions/preview`: that is a short-lived signed price for a [plan change](/api/subscription-management), and it has no relation to the objects on this page. See [Quotes and orders](/guides/billing/quotes-and-orders) for the whole flow.
+
+The API has four resources, one page each:
+
+| Resource | Page | Routes |
+|---|---|---|
+| Quote | this page | `GET /quotes`, `GET /quotes/{id}`, `GET /quotes/{id}/versions` |
+| Quote version | [Quote versions](/api/quote-versions) | `GET /quote_versions/{id}`, `POST /quote_versions/{id}/approve`, `.../void`, `.../clone` |
+| Order form | [Order forms](/api/order-forms) | `GET /order_forms`, `GET /order_forms/{id}`, `POST /order_forms/{id}/mark_as_signed`, `.../void` |
+| Order | [Orders](/api/orders) | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/execute` |
+
+Events for all four are listed in [Quote and order webhooks](/api/quote-webhooks).
+
+<Warning>
+The REST API cannot create or edit a quote. A quote and its draft version are created and edited in the dashboard. The API reads them, approves, voids and clones versions, signs and voids order forms, and executes orders.
+</Warning>
+
+## Rules that apply to every route on these pages
+
+**Auth.** Secret key only, sent as `Authorization: Bearer sk_nozle_...`. See [Authentication](/api/authentication). When your organization has API key permissions, a key needs these permissions; a key without one gets `403` with `code: "<mode>_action_not_allowed_for_<resource>"`, for example `write_action_not_allowed_for_quote`.
+
+| Resource | Read (`GET`) | Write (`POST`) |
+|---|---|---|
+| Quotes and quote versions | `quote:read` | `quote:write` |
+| Order forms | `order_form:read` | `order_form:write` |
+| Orders | `order:read` | `order:write` |
+
+Quote versions have no scope of their own: they use `quote`.
+
+**Pagination.** List routes take `page` and `per_page` (default `100`) and return a `meta` object with `current_page`, `next_page`, `prev_page`, `total_pages` and `total_count`. See [API standards](/api/api-standards#pagination).
+
+**Idempotency.** None of these routes reads an `Idempotency-Key` header. Every action checks the state of the object, so a repeat is safe: `POST /orders/{id}/execute` on an executed order returns the order again with `200`; every other action on an object that already left the required state returns `422` with `status: ["not_approvable"]`, `not_voidable`, `not_clonable` or `not_signable`. After a timeout, read the object and look at its `status` before you act again. See [Idempotency](/api/idempotency).
+
+**Errors.** A missing or foreign id returns `404` with a code that names the resource. A refused action or a bad parameter returns `422` with `code: "validation_errors"` and the failing field in `error_details`:
+
+```json
+{
+  "status": 422,
+  "error": "Unprocessable Entity",
+  "code": "validation_errors",
+  "error_details": { "status": ["not_approvable"] }
+}
+```
+
+| Status | Code | Meaning |
+|---|---|---|
+| `401` | none (`error: "Unauthorized"`) | Missing or unknown key. |
+| `403` | `read_action_not_allowed_for_quote`, `write_action_not_allowed_for_quote`, and the same for `order_form` and `order` | The key lacks the permission in the table above. |
+| `404` | `quote_not_found`, `quote_version_not_found`, `order_form_not_found`, `order_not_found` | No such object in your organization. |
+| `422` | `validation_errors` | The request is refused. `error_details` lists the field and a short code; the codes are on each page. |
+| `422` | `lock_acquisition_failed` | `POST /orders/{id}/execute` could not take the lock of the quote because another request holds it. Retry. |
+
+A filter with an unknown value returns `422` with a readable message in `error_details`, for example `"status": ["must be one of: created, executed, failed or must be an array"]`.
+
+<Info>
+Until January 19, 2027, every object also carries the old `lago_` key beside each id key (`lago_id`, `lago_quote_id`, ...). The examples on these pages leave them out. See [legacy key names](/api/api-standards#legacy-key-names-removal-january-19-2027).
+</Info>
+
+## List quotes
+
+```http
+GET /quotes
+Authorization: Bearer sk_nozle_...
+```
+
+Quotes come newest first.
+
+<ParamField query="status" type="string or array">
+  Status of the **current** (latest) version: `draft`, `approved` or `voided`. Repeat the parameter (`status[]=draft&status[]=approved`) to match several.
+</ParamField>
+
+<ParamField query="order_type" type="string or array">
+  `one_off`, `subscription_creation` or `subscription_amendment`.
+</ParamField>
+
+<ParamField query="number" type="string or array">
+  Quote numbers such as `QT-2026-0007`.
+</ParamField>
+
+<ParamField query="owner_id" type="string or array">
+  User IDs of the quote owners.
+</ParamField>
+
+<ParamField query="external_customer_id" type="string or array">
+  Your external ID of the customer.
+</ParamField>
+
+<ParamField query="from_date" type="string">
+  Quotes created from this date (`2026-10-01`). A value that is not a date returns `422` with `from_date: ["must be a date"]`.
+</ParamField>
+
+<ParamField query="to_date" type="string">
+  Quotes created up to this date.
+</ParamField>
+
+<ParamField query="page" type="integer">
+  Page number.
+</ParamField>
+
+<ParamField query="per_page" type="integer" default="100">
+  Records per page.
+</ParamField>
+
+### Response
+
+```json
+{
+  "quotes": [
+    {
+      "nozle_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+      "number": "QT-2026-0007",
+      "order_type": "one_off",
+      "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+      "subscription_id": null,
+      "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+      "created_at": "2026-10-22T14:15:48Z",
+      "updated_at": "2026-10-22T14:15:48Z",
+      "current_version": {
+        "nozle_id": "7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12",
+        "quote_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+        "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+        "version": 1,
+        "status": "draft",
+        "currency": "USD",
+        "billing_entity_code": "default",
+        "void_reason": null,
+        "approved_at": null,
+        "voided_at": null,
+        "created_at": "2026-10-22T14:15:48Z",
+        "updated_at": "2026-10-22T14:15:48Z"
+      }
+    }
+  ],
+  "meta": { "current_page": 1, "next_page": null, "prev_page": null, "total_pages": 1, "total_count": 1 }
+}
+```
+
+The embedded `current_version` leaves out `content` and `billing_items`; read them with [`GET /quote_versions/{id}`](/api/quote-versions#retrieve-a-quote-version).
+
+## Retrieve a quote
+
+```http
+GET /quotes/{id}
+```
+
+Returns `{"quote": {...}}` with the same fields as a list row plus `owners`:
+
+```json
+{
+  "quote": {
+    "nozle_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+    "number": "QT-2026-0007",
+    "order_type": "one_off",
+    "current_version": { "version": 1, "status": "draft", "...": "..." },
+    "owners": [{ "nozle_id": "9d4b2e71-3a58-4c06-8f1d-6b0e7a2c5d93", "email": "owner@example.com" }]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `nozle_id` | The quote ID. |
+| `number` | `QT-<year>-<sequence>`, assigned by Nozle, unique in your organization. |
+| `order_type` | `one_off` (add-on charges, one invoice), `subscription_creation` (new subscriptions) or `subscription_amendment` (changes a subscription of the customer; `subscription_id` is then set). |
+| `customer_id` | Nozle ID of the customer the offer is for. |
+| `subscription_id` | The subscription an amendment changes, otherwise `null`. |
+| `current_version` | The latest version of the quote. |
+| `owners` | Users who own the quote (retrieve only). |
+
+An unknown ID returns `404 quote_not_found`.
+
+## List the versions of a quote
+
+```http
+GET /quotes/{id}/versions
+```
+
+Versions come newest first. Takes `page` and `per_page`. Returns `{"quote_versions": [...], "meta": {...}}`, each row as described in [Quote versions](/api/quote-versions#the-quote-version-object) without `content` and `billing_items`. An unknown quote returns `404 quote_not_found`.

@@ -1,0 +1,156 @@
+---
+title: "Orders"
+description: "List and retrieve orders, and execute an order to bill what the signed quote promised."
+api: "POST https://api.nozle.app/core/api/v1/orders/{id}/execute"
+---
+
+Base URL: `https://api.nozle.app/core/api/v1`. Auth, pagination, errors and retries are on the [Quotes](/api/quotes#rules-that-apply-to-every-route-on-these-pages) page. Keys need `order:read` or `order:write`.
+
+An order is created when an [order form is marked as signed](/api/order-forms#mark-an-order-form-as-signed). Executing it makes the quote real in Nozle: a one-off quote creates an invoice, a subscription quote creates (or, for an amendment, changes) the subscriptions, applies coupons and creates wallets.
+
+## Statuses
+
+| Status | Meaning | Leaves by |
+|---|---|---|
+| `created` | Signed, not executed yet. | `execute` (you, or the schedule set at signing) |
+| `executed` | Done. `executed_at` is set. | Final |
+| `failed` | An execution attempt failed. Nothing was billed: the attempt is rolled back and `execution_record.errors` says why. | `execute` again, after you fix the cause. Nozle does not retry a failed order on its own. |
+
+## The order object
+
+```json
+{
+  "order": {
+    "nozle_id": "91b6f3d2-0e4a-4c85-b7d1-5a8e2c6f3b70",
+    "number": "OR-2026-0001",
+    "status": "executed",
+    "order_type": "one_off",
+    "execution_mode": "execute_in_nozle",
+    "currency": "USD",
+    "executed_at": "2026-10-22T14:18:07Z",
+    "execution_record": {
+      "executed_at": "2026-10-22T14:18:07Z",
+      "execution_mode": "execute_in_nozle",
+      "invoice_id": "e2a7c5d1-4b93-4f08-a6d2-9c1b3e7f5a80",
+      "subscription_ids": [],
+      "terminated_subscription_ids": [],
+      "applied_coupon_ids": [],
+      "wallet_ids": [],
+      "errors": []
+    },
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "order_form_id": "c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44",
+    "created_at": "2026-10-22T14:17:39Z",
+    "updated_at": "2026-10-22T14:18:07Z",
+    "billing_snapshot": {
+      "addOns": [
+        { "id": "9c4d365f-d34e-4a0b-99a8-188b42825fce", "type": "add_on", "localId": "a1",
+          "payload": { "code": "setup", "units": 2, "unitAmountCents": 50000, "totalAmountCents": 100000 } }
+      ]
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `number` | `OR-<year>-<sequence>`, assigned by Nozle. |
+| `order_type` | From the quote: `one_off`, `subscription_creation` or `subscription_amendment`. |
+| `execution_mode` | `execute_in_nozle` (bills), `order_only` (records only, creates nothing) or `null` while undecided. An order with `null` cannot be executed until you set it. |
+| `currency` | Currency of the quote version. |
+| `executed_at` | When it was executed, otherwise `null`. |
+| `execution_record` | What happened. It always has every key. `invoice_id` is the one-off invoice. `subscription_ids` are the subscriptions created, `terminated_subscription_ids` the ones an amendment replaced, `applied_coupon_ids` and `wallet_ids` the coupons and wallets created. `errors` lists the failure codes of a failed order. `order_only` leaves every id empty. |
+| `billing_snapshot` | The items of the approved version, as they were when the order was created. Returned by the API, not in webhooks. |
+
+## List orders
+
+```http
+GET /orders
+```
+
+Orders come newest first.
+
+<ParamField query="status" type="string">
+  `created`, `executed` or `failed`.
+</ParamField>
+
+<ParamField query="order_type" type="string">
+  `one_off`, `subscription_creation` or `subscription_amendment`.
+</ParamField>
+
+<ParamField query="execution_mode" type="string">
+  `execute_in_nozle` or `order_only`.
+</ParamField>
+
+<ParamField query="customer_id" type="string">
+  Nozle ID of the customer.
+</ParamField>
+
+<ParamField query="number" type="string">
+  Exact order number.
+</ParamField>
+
+<ParamField query="order_form_number" type="string">
+  Number of the order form the order came from.
+</ParamField>
+
+<ParamField query="quote_number" type="string">
+  Number of the quote the order came from.
+</ParamField>
+
+<ParamField query="owner_id" type="string">
+  User ID of an owner of the quote.
+</ParamField>
+
+<ParamField query="executed_at_from" type="string">
+  Executed at or after this time (ISO 8601).
+</ParamField>
+
+<ParamField query="executed_at_to" type="string">
+  Executed at or before this time.
+</ParamField>
+
+<ParamField query="search_term" type="string">
+  Partial match on the order number.
+</ParamField>
+
+Plus `page` and `per_page`. Returns `{"orders": [...], "meta": {...}}`. A `status` that is not one of the three returns `422` with `status: ["must be one of: created, executed, failed or must be an array"]`.
+
+## Retrieve an order
+
+```http
+GET /orders/{id}
+```
+
+Returns `{"order": {...}}`. An unknown ID returns `404 order_not_found`.
+
+## Execute an order
+
+```http
+POST /orders/{id}/execute
+Content-Type: application/json
+```
+
+```json
+{ "order": { "execution_mode": "execute_in_nozle" } }
+```
+
+<ParamField body="order.execution_mode" type="string">
+  `execute_in_nozle` or `order_only`. Send it when the order has no mode yet, or to change it before executing. Leave the body empty to use the mode chosen at signing.
+</ParamField>
+
+The call runs the execution inside the request and returns the order. On success the order is `executed`, `execution_record` lists what was created, and `order.executed` is emitted. Executing an order that is already `executed` returns it unchanged with `200` and does nothing again. Executing is safe to repeat after a timeout.
+
+If the execution fails (a plan, add-on or customer that no longer exists, a date in the past, a tax or billing error), the call returns `422`, nothing is created, the order becomes `failed` with the codes in `execution_record.errors`, and `order.failed` is emitted. Each further failed attempt emits another `order.failed`.
+
+| Status | `error_details` / `code` | Cause |
+|---|---|---|
+| `422` | `execution_mode: ["value_is_mandatory"]` | The order has no mode and none was sent. The order stays `created`. |
+| `422` | `execution_mode: ["value_is_invalid"]` | Not `execute_in_nozle` or `order_only`. |
+| `422` | `status: ["not_editable"]` | You sent an `execution_mode` different from the order's, and the order is no longer `created`. Send the same mode, or none. |
+| `422` | `customer: ["customer_not_found"]` | The customer was deleted. The order becomes `failed`. |
+| `422` | other fields of the failing step | The execution failed. The order becomes `failed`. |
+| `422` | `code: "lock_acquisition_failed"` | Another request holds the quote. Retry. |
+
+After a failure, fix the cause (for example recreate the missing add-on) and call `execute` again; a `failed` order is accepted.

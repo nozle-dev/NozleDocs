@@ -168,6 +168,14 @@ tags:
     description: Subscription Changes operations
   - name: Usage
     description: Usage operations
+  - name: Quotes
+    description: Sales quotes (CPQ), not the plan-change quote of subscription changes
+  - name: Quote Versions
+    description: Quote Versions operations
+  - name: Order Forms
+    description: Order Forms operations
+  - name: Orders
+    description: Orders operations
 externalDocs:
   description: Nozle Github
   url: https://github.com/nozle-dev
@@ -13515,6 +13523,733 @@ paths:
                 $ref: '#/components/schemas/EngineError'
         '503':
           $ref: '#/components/responses/EngineUnavailable'
+  /quotes:
+    get:
+      tags:
+        - Quotes
+      summary: "List all quotes"
+      description: "Returns the quotes of the organization, newest first. Quotes are the sales-quote (CPQ) objects, not the plan-change `quote_id` of `POST /subscriptions/preview`. Needs `quote:read`."
+      operationId: listQuotes
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - name: status
+          in: query
+          required: false
+          description: "Status of the current version. Repeat the parameter to match several values."
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [draft, approved, voided]
+        - name: order_type
+          in: query
+          required: false
+          description: "Order type. Repeat the parameter to match several values."
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [one_off, subscription_creation, subscription_amendment]
+        - name: number
+          in: query
+          required: false
+          description: "Quote numbers, for example `QT-2026-0007`. Repeat the parameter to match several values."
+          schema:
+            type: array
+            items:
+              type: string
+        - name: owner_id
+          in: query
+          required: false
+          description: "User IDs of the quote owners. Repeat the parameter to match several values."
+          schema:
+            type: array
+            items:
+              type: string
+        - name: external_customer_id
+          in: query
+          required: false
+          description: "External IDs of the customer. Repeat the parameter to match several values."
+          schema:
+            type: array
+            items:
+              type: string
+        - name: from_date
+          in: query
+          required: false
+          description: "Quotes created from this date."
+          schema:
+            type: string
+            format: date
+        - name: to_date
+          in: query
+          required: false
+          description: "Quotes created up to this date."
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quotes
+                  - meta
+                properties:
+                  quotes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuoteObject'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /quotes/{id}:
+    get:
+      tags:
+        - Quotes
+      summary: "Retrieve a quote"
+      description: "Returns one quote with its owners. Needs `quote:read`."
+      operationId: findQuote
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Quote
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote
+                properties:
+                  quote:
+                    $ref: '#/components/schemas/QuoteObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /quotes/{id}/versions:
+    get:
+      tags:
+        - Quotes
+      summary: "List the versions of a quote"
+      description: "Returns the versions of a quote, newest first, without `content` and `billing_items`. Needs `quote:read`."
+      operationId: listQuoteVersions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote."
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+      responses:
+        '200':
+          description: Quote versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote_versions
+                  - meta
+                properties:
+                  quote_versions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuoteVersionObject'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /quote_versions/{id}:
+    get:
+      tags:
+        - Quote Versions
+      summary: "Retrieve a quote version"
+      description: "Returns one version with its `content` and `billing_items`. Needs `quote:read`."
+      operationId: findQuoteVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote version."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Quote version
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote_version
+                properties:
+                  quote_version:
+                    $ref: '#/components/schemas/QuoteVersionDetailObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /quote_versions/{id}/approve:
+    post:
+      tags:
+        - Quote Versions
+      summary: "Approve a quote version"
+      description: "Approves a draft version and creates its order form. Emits `quote.approved` and `order_form.created`. Needs `quote:write`. Returns 422 with `status: [not_approvable]` when the version is not a draft."
+      operationId: approveQuoteVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote version."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_at:
+                  type: string
+                  format: date-time
+                  description: When the order form stops being signable. Must be in the future and before the earliest date inside the deal. Omit it for an order form that does not expire.
+                  example: '2026-12-31T00:00:00Z'
+      responses:
+        '200':
+          description: Approved quote version
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote_version
+                properties:
+                  quote_version:
+                    $ref: '#/components/schemas/QuoteVersionDetailObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /quote_versions/{id}/void:
+    post:
+      tags:
+        - Quote Versions
+      summary: "Void a quote version"
+      description: "Voids a draft version with `void_reason: manual`. An approved version cannot be voided here: void its order form. Emits `quote.voided`. Needs `quote:write`."
+      operationId: voidQuoteVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote version."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Voided quote version
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote_version
+                properties:
+                  quote_version:
+                    $ref: '#/components/schemas/QuoteVersionDetailObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /quote_versions/{id}/clone:
+    post:
+      tags:
+        - Quote Versions
+      summary: "Clone a quote version"
+      description: "Creates the next version as a draft, voiding the current draft with `void_reason: superseded`. Refused with `status: [not_clonable]` while the quote has an approved version. Needs `quote:write`."
+      operationId: cloneQuoteVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the quote version."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The new draft version
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quote_version
+                properties:
+                  quote_version:
+                    $ref: '#/components/schemas/QuoteVersionDetailObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /order_forms:
+    get:
+      tags:
+        - Order Forms
+      summary: "List all order forms"
+      description: "Returns the order forms of the organization, newest first. Needs `order_form:read`."
+      operationId: listOrderForms
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - name: status
+          in: query
+          required: false
+          description: "Order form status."
+          schema:
+            type: string
+            enum: [generated, signed, voided, expired]
+        - name: customer_id
+          in: query
+          required: false
+          description: "Nozle ID of the customer."
+          schema:
+            type: string
+        - name: number
+          in: query
+          required: false
+          description: "Exact order form number."
+          schema:
+            type: string
+        - name: quote_number
+          in: query
+          required: false
+          description: "Number of the quote."
+          schema:
+            type: string
+        - name: owner_id
+          in: query
+          required: false
+          description: "User ID of a quote owner."
+          schema:
+            type: string
+        - name: created_at_from
+          in: query
+          required: false
+          description: "Created at or after this time."
+          schema:
+            type: string
+            format: date-time
+        - name: created_at_to
+          in: query
+          required: false
+          description: "Created at or before this time."
+          schema:
+            type: string
+            format: date-time
+        - name: expires_at_from
+          in: query
+          required: false
+          description: "Expires at or after this time."
+          schema:
+            type: string
+            format: date-time
+        - name: expires_at_to
+          in: query
+          required: false
+          description: "Expires at or before this time."
+          schema:
+            type: string
+            format: date-time
+        - name: search_term
+          in: query
+          required: false
+          description: "Partial match on the order form number."
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Order forms
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order_forms
+                  - meta
+                properties:
+                  order_forms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderFormObject'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /order_forms/{id}:
+    get:
+      tags:
+        - Order Forms
+      summary: "Retrieve an order form"
+      description: "Returns one order form. Needs `order_form:read`."
+      operationId: findOrderForm
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the order form."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Order form
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order_form
+                properties:
+                  order_form:
+                    $ref: '#/components/schemas/OrderFormObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /order_forms/{id}/mark_as_signed:
+    post:
+      tags:
+        - Order Forms
+      summary: "Mark an order form as signed"
+      description: "Records the signature and creates the order. Emits `order_form.signed` and `order.created`. Needs `order_form:write`. Returns 422 with `status: [not_signable]` unless the form is `generated`."
+      operationId: markOrderFormAsSigned
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the order form."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order_form:
+                  type: object
+                  properties:
+                    execution_mode:
+                      type: string
+                      enum: [execute_in_nozle, order_only]
+                      description: What executing the order does. Required when `execute_at` is sent.
+                    execute_at:
+                      type: string
+                      format: date-time
+                      description: Execute the order automatically at this time. Must be in the future and before the earliest date inside the deal. Nozle checks hourly.
+                    signed_document:
+                      type: string
+                      description: The signed file as a data URI, `data:<type>;base64,<data>`. Types application/pdf, image/jpeg, image/png, under 10 MB.
+                      example: data:application/pdf;base64,JVBERi0xLjQK
+      responses:
+        '200':
+          description: Signed order form
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order_form
+                properties:
+                  order_form:
+                    $ref: '#/components/schemas/OrderFormObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /order_forms/{id}/void:
+    post:
+      tags:
+        - Order Forms
+      summary: "Void an order form"
+      description: "Voids a generated order form and its quote version (`cascade_of_voided`). Emits `order_form.voided` and `quote.voided`. Needs `order_form:write`."
+      operationId: voidOrderForm
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the order form."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Voided order form
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order_form
+                properties:
+                  order_form:
+                    $ref: '#/components/schemas/OrderFormObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /orders:
+    get:
+      tags:
+        - Orders
+      summary: "List all orders"
+      description: "Returns the orders of the organization, newest first, with `billing_snapshot`. Needs `order:read`."
+      operationId: listOrders
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - name: status
+          in: query
+          required: false
+          description: "Order status."
+          schema:
+            type: string
+            enum: [created, executed, failed]
+        - name: order_type
+          in: query
+          required: false
+          description: "Order type."
+          schema:
+            type: string
+            enum: [one_off, subscription_creation, subscription_amendment]
+        - name: execution_mode
+          in: query
+          required: false
+          description: "Execution mode."
+          schema:
+            type: string
+            enum: [execute_in_nozle, order_only]
+        - name: customer_id
+          in: query
+          required: false
+          description: "Nozle ID of the customer."
+          schema:
+            type: string
+        - name: number
+          in: query
+          required: false
+          description: "Exact order number."
+          schema:
+            type: string
+        - name: order_form_number
+          in: query
+          required: false
+          description: "Number of the order form."
+          schema:
+            type: string
+        - name: quote_number
+          in: query
+          required: false
+          description: "Number of the quote."
+          schema:
+            type: string
+        - name: owner_id
+          in: query
+          required: false
+          description: "User ID of a quote owner."
+          schema:
+            type: string
+        - name: executed_at_from
+          in: query
+          required: false
+          description: "Executed at or after this time."
+          schema:
+            type: string
+            format: date-time
+        - name: executed_at_to
+          in: query
+          required: false
+          description: "Executed at or before this time."
+          schema:
+            type: string
+            format: date-time
+        - name: search_term
+          in: query
+          required: false
+          description: "Partial match on the order number."
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - orders
+                  - meta
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderObject'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /orders/{id}:
+    get:
+      tags:
+        - Orders
+      summary: "Retrieve an order"
+      description: "Returns one order with `billing_snapshot`. Needs `order:read`."
+      operationId: findOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the order."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order
+                properties:
+                  order:
+                    $ref: '#/components/schemas/OrderObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /orders/{id}/execute:
+    post:
+      tags:
+        - Orders
+      summary: "Execute an order"
+      description: "Executes the order inside the request. An executed order is returned unchanged. A failed execution returns 422, rolls back, marks the order `failed` and emits `order.failed`. Needs `order:write`."
+      operationId: executeOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Nozle ID of the order."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order:
+                  type: object
+                  properties:
+                    execution_mode:
+                      type: string
+                      enum: [execute_in_nozle, order_only]
+                      description: Set or change the mode before executing. Refused with a not_editable status error when it differs from the mode of an order that is no longer `created`.
+      responses:
+        '200':
+          description: Executed order
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order
+                properties:
+                  order:
+                    $ref: '#/components/schemas/OrderObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
 webhooks:
   alert_triggered:
     post:
@@ -15614,6 +16349,396 @@ webhooks:
                   example: 1a901a90-1a90-1a90-1a90-1a901a901a90
                 payment_provider_wallet_transaction_payment_error:
                   $ref: '#/components/schemas/WalletTransactionPaymentFailureObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  quote_created:
+    post:
+      operationId: quoteCreated
+      summary: "A quote has been created"
+      description: "A quote has been created. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - quote
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - quote.created
+                object_type:
+                  type: string
+                  enum:
+                    - quote
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                quote:
+                  $ref: '#/components/schemas/QuoteWebhookObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  quote_approved:
+    post:
+      operationId: quoteApproved
+      summary: "A quote version has been approved"
+      description: "A quote version has been approved. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - quote
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - quote.approved
+                object_type:
+                  type: string
+                  enum:
+                    - quote
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                quote:
+                  $ref: '#/components/schemas/QuoteWebhookObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  quote_voided:
+    post:
+      operationId: quoteVoided
+      summary: "A quote version has been voided"
+      description: "A quote version has been voided. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - quote
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - quote.voided
+                object_type:
+                  type: string
+                  enum:
+                    - quote
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                quote:
+                  $ref: '#/components/schemas/QuoteWebhookObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_form_created:
+    post:
+      operationId: orderFormCreated
+      summary: "An order form has been generated from an approved quote"
+      description: "An order form has been generated from an approved quote. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order_form
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order_form.created
+                object_type:
+                  type: string
+                  enum:
+                    - order_form
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order_form:
+                  $ref: '#/components/schemas/OrderFormObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_form_signed:
+    post:
+      operationId: orderFormSigned
+      summary: "An order form has been marked as signed"
+      description: "An order form has been marked as signed. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order_form
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order_form.signed
+                object_type:
+                  type: string
+                  enum:
+                    - order_form
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order_form:
+                  $ref: '#/components/schemas/OrderFormObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_form_voided:
+    post:
+      operationId: orderFormVoided
+      summary: "An order form has been voided"
+      description: "An order form has been voided. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order_form
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order_form.voided
+                object_type:
+                  type: string
+                  enum:
+                    - order_form
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order_form:
+                  $ref: '#/components/schemas/OrderFormObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_form_expired:
+    post:
+      operationId: orderFormExpired
+      summary: "An order form has expired"
+      description: "An order form has expired. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order_form
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order_form.expired
+                object_type:
+                  type: string
+                  enum:
+                    - order_form
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order_form:
+                  $ref: '#/components/schemas/OrderFormObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_created:
+    post:
+      operationId: orderCreated
+      summary: "An order has been created from a signed order form"
+      description: "An order has been created from a signed order form. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order.created
+                object_type:
+                  type: string
+                  enum:
+                    - order
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order:
+                  $ref: '#/components/schemas/OrderObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_executed:
+    post:
+      operationId: orderExecuted
+      summary: "An order has been executed"
+      description: "An order has been executed. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order.executed
+                object_type:
+                  type: string
+                  enum:
+                    - order
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order:
+                  $ref: '#/components/schemas/OrderObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  order_failed:
+    post:
+      operationId: orderFailed
+      summary: "An order could not be executed and was marked failed"
+      description: "An order could not be executed and was marked failed. Payload objects are built by the same serializers as the REST API; the order payload has no billing_snapshot."
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: Details of the event
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - order
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - order.failed
+                object_type:
+                  type: string
+                  enum:
+                    - order
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                order:
+                  $ref: '#/components/schemas/OrderObject'
       responses:
         '200':
           description: Return a 200 status to indicate that the data was received successfully
@@ -33509,6 +34634,246 @@ components:
           type: string
           enum:
             - archived
+    QuoteVersionObject:
+      type: object
+      description: A version of a quote, as returned in lists and webhooks.
+      required: [nozle_id, quote_id, organization_id, version, status, created_at, updated_at]
+      properties:
+        nozle_id:
+          type: string
+          format: uuid
+          example: 7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12
+        quote_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          description: Sequence number inside the quote, starting at 1.
+          example: 1
+        status:
+          type: string
+          enum: [draft, approved, voided]
+        currency:
+          type: [string, 'null']
+          example: USD
+        billing_entity_code:
+          type: [string, 'null']
+        void_reason:
+          type: [string, 'null']
+          enum: [manual, superseded, cascade_of_voided, cascade_of_expired, null]
+        approved_at:
+          type: [string, 'null']
+          format: date-time
+        voided_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    QuoteVersionDetailObject:
+      description: A quote version with its content and priced items. Returned by the single-version routes.
+      allOf:
+        - $ref: '#/components/schemas/QuoteVersionObject'
+        - type: object
+          properties:
+            content:
+              type: [string, 'null']
+              description: Free text of the quote.
+            billing_items:
+              type: [object, 'null']
+              description: The priced items. Keys depend on the order type (`addOns`; `plans`, `coupons`, `walletCredits`).
+              additionalProperties: true
+    QuoteObject:
+      type: object
+      description: A sales quote (CPQ) with its current version.
+      required: [nozle_id, number, order_type, customer_id, organization_id, created_at, updated_at]
+      properties:
+        nozle_id:
+          type: string
+          format: uuid
+          example: 3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01
+        number:
+          type: string
+          example: QT-2026-0007
+        order_type:
+          type: string
+          enum: [one_off, subscription_creation, subscription_amendment]
+        customer_id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: [string, 'null']
+          format: uuid
+          description: The subscription an amendment changes.
+        organization_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        current_version:
+          oneOf:
+            - $ref: '#/components/schemas/QuoteVersionObject'
+            - type: 'null'
+        owners:
+          type: array
+          description: Returned by the retrieve route only.
+          items:
+            type: object
+            properties:
+              nozle_id:
+                type: string
+                format: uuid
+              email:
+                type: string
+    OrderFormObject:
+      type: object
+      description: The document a customer signs, created when a quote version is approved.
+      required: [nozle_id, number, status, organization_id, customer_id, quote_id, quote_version_id, created_at, updated_at]
+      properties:
+        nozle_id:
+          type: string
+          format: uuid
+          example: c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44
+        number:
+          type: string
+          example: OF-2026-0001
+        status:
+          type: string
+          enum: [generated, signed, voided, expired]
+        void_reason:
+          type: [string, 'null']
+          enum: [manual, expired, null]
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+        signed_at:
+          type: [string, 'null']
+          format: date-time
+        voided_at:
+          type: [string, 'null']
+          format: date-time
+        signed_document_url:
+          type: [string, 'null']
+        organization_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        quote_id:
+          type: string
+          format: uuid
+        quote_version_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    OrderExecutionRecord:
+      type: object
+      description: What executing the order did. Every key is always present.
+      properties:
+        executed_at:
+          type: [string, 'null']
+          format: date-time
+        execution_mode:
+          type: [string, 'null']
+        invoice_id:
+          type: [string, 'null']
+          format: uuid
+        subscription_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        terminated_subscription_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        applied_coupon_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        wallet_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        errors:
+          type: array
+          description: Failure codes of a failed order.
+          items:
+            type: string
+    OrderObject:
+      type: object
+      description: Created when an order form is signed. Executing it bills the deal.
+      required: [nozle_id, number, status, order_type, execution_record, organization_id, customer_id, order_form_id, created_at, updated_at]
+      properties:
+        nozle_id:
+          type: string
+          format: uuid
+          example: 91b6f3d2-0e4a-4c85-b7d1-5a8e2c6f3b70
+        number:
+          type: string
+          example: OR-2026-0001
+        status:
+          type: string
+          enum: [created, executed, failed]
+        order_type:
+          type: string
+          enum: [one_off, subscription_creation, subscription_amendment]
+        execution_mode:
+          type: [string, 'null']
+          enum: [execute_in_nozle, order_only, null]
+        currency:
+          type: [string, 'null']
+        executed_at:
+          type: [string, 'null']
+          format: date-time
+        execution_record:
+          $ref: '#/components/schemas/OrderExecutionRecord'
+        organization_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        order_form_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        billing_snapshot:
+          type: [object, 'null']
+          additionalProperties: true
+          description: The items of the approved version. Returned by the REST API, never in webhooks.
+    QuoteWebhookObject:
+      description: The quote and the one version the event is about.
+      allOf:
+        - $ref: '#/components/schemas/QuoteObject'
+        - type: object
+          properties:
+            version:
+              $ref: '#/components/schemas/QuoteVersionObject'
   responses:
     Unauthorized:
       description: Unauthorized error

@@ -1,0 +1,115 @@
+---
+title: "Quote versions"
+description: "Retrieve a quote version, approve it, void it or clone it into a new draft."
+api: "POST https://api.nozle.app/core/api/v1/quote_versions/{id}/approve"
+---
+
+Base URL: `https://api.nozle.app/core/api/v1`. Auth, pagination, errors and retries are on the [Quotes](/api/quotes#rules-that-apply-to-every-route-on-these-pages) page. Keys need `quote:read` or `quote:write`.
+
+A version holds the offer: its currency, billing entity, text and priced items. Editing happens in the dashboard on the draft version. Approving a version freezes it and creates its [order form](/api/order-forms). Changing an approved offer means voiding it (by voiding its order form) and cloning it.
+
+## Statuses
+
+| Status | Meaning | Leaves by |
+|---|---|---|
+| `draft` | Editable in the dashboard. A quote has at most one draft. | `approve`, `void`, or a `clone` that supersedes it |
+| `approved` | Frozen. It has an order form. | Only through its order form: voiding or expiry of the order form voids the version |
+| `voided` | Final. `void_reason` says why. | `clone` makes a new draft from it |
+
+`void_reason` is `manual` (you called `void`), `superseded` (a clone replaced the draft), `cascade_of_voided` (its order form was voided) or `cascade_of_expired` (its order form expired).
+
+## The quote version object
+
+```json
+{
+  "quote_version": {
+    "nozle_id": "7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12",
+    "quote_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "version": 1,
+    "status": "approved",
+    "currency": "USD",
+    "billing_entity_code": "default",
+    "void_reason": null,
+    "approved_at": "2026-10-22T14:17:17Z",
+    "voided_at": null,
+    "created_at": "2026-10-22T14:15:48Z",
+    "updated_at": "2026-10-22T14:17:17Z",
+    "content": "Setup fee for the 2026 rollout",
+    "billing_items": {
+      "addOns": [
+        {
+          "id": "9c4d365f-d34e-4a0b-99a8-188b42825fce",
+          "type": "add_on",
+          "localId": "a1",
+          "payload": { "code": "setup", "units": 2, "unitAmountCents": 50000, "totalAmountCents": 100000 }
+        }
+      ]
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | Sequence number inside the quote, starting at `1`. |
+| `status`, `void_reason` | See above. |
+| `currency` | ISO currency of the deal. |
+| `billing_entity_code` | Code of the billing entity that issues the deal. Falls back to the entity of the amended subscription, then of the customer. |
+| `approved_at`, `voided_at` | Timestamps; `approved_at` is cleared when an approved version is voided. |
+| `content` | Free text of the quote (single-version responses only). |
+| `billing_items` | The priced items (single-version responses only). Its keys depend on the quote's `order_type`: `addOns` for `one_off`; `plans`, `coupons` and `walletCredits` for `subscription_creation`; a single entry in `plans` for `subscription_amendment`. A negotiated value sits in the item's `overrides` and wins over `payload`. |
+
+List rows (`GET /quotes`, `GET /quotes/{id}/versions`) leave out `content` and `billing_items`. The `share_token` of a version is never returned.
+
+## Retrieve a quote version
+
+```http
+GET /quote_versions/{id}
+```
+
+Returns the object above. An unknown ID returns `404 quote_version_not_found`.
+
+## Approve a version
+
+```http
+POST /quote_versions/{id}/approve
+Content-Type: application/json
+```
+
+```json
+{ "expires_at": "2026-12-31T00:00:00Z" }
+```
+
+<ParamField body="expires_at" type="string">
+  When the order form stops being signable (ISO 8601, in the future). Omit it for an order form that does not expire. It must be before the earliest date inside the deal (a plan ending date or a wallet expiration), or the call fails with `after_deal_expiration`.
+</ParamField>
+
+Approving checks the items of the version, computes totals (a one-off add-on `totalAmountCents` is calculated by Nozle and replaces a client value), sets `status` to `approved` and creates the order form. The response is the approved version; read the order form with [`GET /order_forms?quote_number=...`](/api/order-forms#list-order-forms). Emits `quote.approved` and `order_form.created`.
+
+| Status | `error_details` | Cause |
+|---|---|---|
+| `422` | `status: ["not_approvable"]` | The version is not a `draft`. |
+| `422` | `expires_at: ["invalid_date"]` | `expires_at` is not a future date. |
+| `422` | `expires_at: ["after_deal_expiration"]` | `expires_at` is on or after the earliest date inside the deal. |
+| `422` | `customer: ["customer_not_found"]` | The customer was deleted. |
+| `422` | `base: ["concurrency_conflict"]` | Another request holds the quote. Retry. |
+| `422` | field paths of the items with codes such as `value_is_mandatory`, `invalid_value`, `invalid_type`, `plan_not_found` | The items are not valid for approval. Fix the draft in the dashboard. |
+
+## Void a version
+
+```http
+POST /quote_versions/{id}/void
+```
+
+Voids a `draft` version with `void_reason: "manual"`. Emits `quote.voided`. An approved version cannot be voided here: void its [order form](/api/order-forms#void-an-order-form). Any other status returns `422` with `status: ["not_voidable"]`.
+
+## Clone a version
+
+```http
+POST /quote_versions/{id}/clone
+```
+
+Creates the next version of the quote as a new `draft` with the content, items and currency of the source. If the quote has a draft, that draft is voided with `void_reason: "superseded"` (and `quote.voided` is emitted). You can clone a version of any status, including a voided one, as long as the quote has no `approved` version; otherwise the call returns `422` with `status: ["not_clonable"]`. A clone sends no `quote.created`.
+
+The response is the new draft, with `version` one higher than the highest existing version.

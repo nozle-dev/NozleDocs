@@ -1,0 +1,91 @@
+---
+title: Quotes and orders
+description: Sell a deal with a quote, an order form and an order, and follow it from your backend and webhooks
+---
+
+Nozle can price a deal for one customer, get it signed and bill it when it is executed. The deal moves through three objects:
+
+1. **Quote.** The priced offer. It has versions: a draft you edit in the dashboard, then an approved version, or a voided one.
+2. **Order form.** Created when a version is approved. It is what the customer signs.
+3. **Order.** Created when the order form is marked as signed. Executing it bills the deal.
+
+```text
+quote version:  draft ──approve──> approved ──(order form voided or expired)──> voided
+                  │ └──void / clone──> voided
+order form:     generated ──mark_as_signed──> signed
+                    ├──void──> voided
+                    └──expires_at reached──> expired
+order:          created ──execute──> executed
+                    └──(execution fails)──> failed ──execute again──> executed
+```
+
+## Two different "quotes"
+
+| | Sales quote (this guide) | Plan-change quote |
+|---|---|---|
+| What it is | A negotiated offer with versions, an order form and an order | A short-lived signed price for one plan change |
+| Where it comes from | The **Quotes** screens in the dashboard | `POST /subscriptions/preview` |
+| Identifier | `nozle_id` of a `quote` (number `QT-2026-0001`) | Opaque `quote_id` token, valid five minutes |
+| Used for | One-off charges, new subscriptions, subscription amendments | Self-service upgrades and downgrades through [checkout](/api/create-checkout) |
+| Documented in | [Quotes](/api/quotes) | [Subscription management](/api/subscription-management) |
+
+## What you do where
+
+| Step | Where |
+|---|---|
+| Create the quote, edit its draft (items, content, currency, owners) | Dashboard. The REST API has no create or edit. |
+| Approve, void, clone a version | Dashboard or [API](/api/quote-versions) |
+| Record that the customer signed | Dashboard or [API](/api/order-forms#mark-an-order-form-as-signed) |
+| Execute the order | Dashboard, [API](/api/orders#execute-an-order), or automatically at the time you chose when signing |
+| Read everything, follow progress | [API](/api/quotes) and [webhooks](/api/quote-webhooks) |
+
+## Order types
+
+| `order_type` | Executing it |
+|---|---|
+| `one_off` | Creates a one-off invoice for the add-ons in the quote. |
+| `subscription_creation` | Creates the subscriptions, and applies the coupons and creates the wallets of the quote. |
+| `subscription_amendment` | Changes the customer's subscription named by `subscription_id` and applies the rest of the quote. |
+
+The order's `execution_mode` decides whether executing bills anything: `execute_in_nozle` does the above, `order_only` only marks the order executed, for a deal you fulfil outside Nozle.
+
+## Follow a deal from your backend
+
+```bash
+# 1. Find the quote
+curl -s "https://api.nozle.app/core/api/v1/quotes?status=draft" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY"
+
+# 2. Approve its current version; this creates the order form
+curl -s -X POST "https://api.nozle.app/core/api/v1/quote_versions/$VERSION_ID/approve" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY" -H "Content-Type: application/json" \
+  -d '{"expires_at": "2026-12-31T00:00:00Z"}'
+
+# 3. Find the order form, then record the signature
+curl -s "https://api.nozle.app/core/api/v1/order_forms?quote_number=QT-2026-0001" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY"
+curl -s -X POST "https://api.nozle.app/core/api/v1/order_forms/$ORDER_FORM_ID/mark_as_signed" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY" -H "Content-Type: application/json" \
+  -d '{"order_form": {"execution_mode": "execute_in_nozle"}}'
+
+# 4. Execute the order that signing created
+curl -s "https://api.nozle.app/core/api/v1/orders?order_form_number=OF-2026-0001" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY"
+curl -s -X POST "https://api.nozle.app/core/api/v1/orders/$ORDER_ID/execute" \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY"
+```
+
+Or let webhooks drive it: subscribe to `quote.approved`, `order_form.signed`, `order.executed` and `order.failed` ([payloads](/api/quote-webhooks)).
+
+## Changing an offer after approval
+
+An approved version is frozen. To change it, [void its order form](/api/order-forms#void-an-order-form) (which voids the version), then [clone the version](/api/quote-versions#clone-a-version) into a new draft and edit it in the dashboard. A signed order form cannot be voided; correct a signed deal with a new quote.
+
+## When things go wrong
+
+- **An order form expired.** Its version is voided. Clone the version, edit, approve again with a new `expires_at`.
+- **An order failed.** `execution_record.errors` and the `order.failed` webhook say why; nothing was billed. Fix the cause, then execute the order again.
+- **A retry after a timeout.** Read the object and check its `status` first. Executing an executed order returns it unchanged; every other action on an object that moved on returns `422` with `not_approvable`, `not_voidable`, `not_clonable` or `not_signable`.
+- **A deleted customer.** Approving, signing and executing refuse with `customer: ["customer_not_found"]`.
+
+Auth, scopes, pagination and the error list are on the [Quotes API page](/api/quotes#rules-that-apply-to-every-route-on-these-pages).

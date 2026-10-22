@@ -1,0 +1,168 @@
+---
+title: "Order forms"
+description: "List and retrieve order forms, mark one as signed to create the order, or void it."
+api: "POST https://api.nozle.app/core/api/v1/order_forms/{id}/mark_as_signed"
+---
+
+Base URL: `https://api.nozle.app/core/api/v1`. Auth, pagination, errors and retries are on the [Quotes](/api/quotes#rules-that-apply-to-every-route-on-these-pages) page. Keys need `order_form:read` or `order_form:write`.
+
+An order form is the document the customer signs. Nozle creates one when a [quote version is approved](/api/quote-versions#approve-a-version); there is one order form per approved version. Marking it signed creates the [order](/api/orders).
+
+Nozle does not collect the signature. You record that the customer signed (optionally with the signed file) and Nozle moves on.
+
+## Statuses
+
+| Status | Meaning | Leaves by |
+|---|---|---|
+| `generated` | Waiting for the signature. | `mark_as_signed`, `void`, or expiry |
+| `signed` | Signed. An order exists. | Final |
+| `voided` | Voided by you (`void_reason: "manual"`). The quote version is voided too. | Final |
+| `expired` | `expires_at` passed before it was signed (`void_reason: "expired"`). The quote version is voided too. | Final |
+
+Expiry runs hourly (at minute 40): a `generated` form with an `expires_at` is expired once the calendar day of `expires_at`, in the timezone of the customer's billing entity, has been reached. `expires_at` is not an instant to the second.
+
+## The order form object
+
+```json
+{
+  "order_form": {
+    "nozle_id": "c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44",
+    "number": "OF-2026-0001",
+    "status": "generated",
+    "void_reason": null,
+    "expires_at": "2026-12-31T00:00:00Z",
+    "signed_at": null,
+    "voided_at": null,
+    "signed_document_url": null,
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "quote_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+    "quote_version_id": "7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12",
+    "created_at": "2026-10-22T14:17:17Z",
+    "updated_at": "2026-10-22T14:17:17Z"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `number` | `OF-<year>-<sequence>`, assigned by Nozle. |
+| `status`, `void_reason` | See above. `void_reason` is `manual` or `expired`. |
+| `expires_at` | Set when the version was approved; `null` for a form that does not expire. |
+| `signed_at`, `voided_at` | Timestamps. An expired form carries `voided_at` too. |
+| `signed_document_url` | URL of the signed file uploaded with `mark_as_signed`, or `null`. |
+| `quote_id`, `quote_version_id` | The quote and version the form was generated from. |
+
+## List order forms
+
+```http
+GET /order_forms
+```
+
+Order forms come newest first.
+
+<ParamField query="status" type="string">
+  `generated`, `signed`, `voided` or `expired`.
+</ParamField>
+
+<ParamField query="customer_id" type="string">
+  Nozle ID of the customer.
+</ParamField>
+
+<ParamField query="number" type="string">
+  Exact order form number.
+</ParamField>
+
+<ParamField query="quote_number" type="string">
+  Number of the quote the form belongs to, for example `QT-2026-0001`.
+</ParamField>
+
+<ParamField query="owner_id" type="string">
+  User ID of an owner of the quote.
+</ParamField>
+
+<ParamField query="created_at_from" type="string">
+  Created at or after this time (ISO 8601). A value that is not a time returns `422` with `created_at_from: ["must be a time"]`.
+</ParamField>
+
+<ParamField query="created_at_to" type="string">
+  Created at or before this time.
+</ParamField>
+
+<ParamField query="expires_at_from" type="string">
+  Expires at or after this time.
+</ParamField>
+
+<ParamField query="expires_at_to" type="string">
+  Expires at or before this time.
+</ParamField>
+
+<ParamField query="search_term" type="string">
+  Partial match on the order form number.
+</ParamField>
+
+Plus `page` and `per_page`. Returns `{"order_forms": [...], "meta": {...}}`.
+
+## Retrieve an order form
+
+```http
+GET /order_forms/{id}
+```
+
+Returns `{"order_form": {...}}`. An unknown ID returns `404 order_form_not_found`.
+
+## Mark an order form as signed
+
+```http
+POST /order_forms/{id}/mark_as_signed
+Content-Type: application/json
+```
+
+```json
+{
+  "order_form": {
+    "execution_mode": "execute_in_nozle",
+    "execute_at": "2026-12-15T00:00:00Z",
+    "signed_document": "data:application/pdf;base64,JVBERi0xLjQK..."
+  }
+}
+```
+
+All three fields are optional, and so is the body.
+
+<ParamField body="order_form.execution_mode" type="string">
+  What executing the order does: `execute_in_nozle` bills it (creates the invoice, subscriptions, coupons and wallets of the quote) and `order_only` only records that the order was executed and bills nothing. Required when `execute_at` is sent. You can also set it later, when you execute the order.
+</ParamField>
+
+<ParamField body="order_form.execute_at" type="string">
+  Execute the order automatically at this time (ISO 8601, in the future). Needs `execution_mode`. It must be before the earliest date inside the deal. Nozle checks hourly (at minute 45) for orders that are due, so the run can be up to an hour late. Without it, the order waits for you to [execute it](/api/orders#execute-an-order).
+</ParamField>
+
+<ParamField body="order_form.signed_document" type="string">
+  The signed file as a data URI: `data:<type>;base64,<data>`. Types `application/pdf`, `image/jpeg` and `image/png`, under 10 MB.
+</ParamField>
+
+On success the form is `signed`, the file (if any) is stored, and the order is created in status `created`. The response is the order form; find the order with [`GET /orders?order_form_number=...`](/api/orders#list-orders). Emits `order_form.signed` and `order.created`.
+
+| Status | `error_details` | Cause |
+|---|---|---|
+| `422` | `status: ["not_signable"]` | The form is not `generated` (already signed, voided or expired). |
+| `422` | `execution_mode: ["value_is_mandatory"]` | `execute_at` sent without `execution_mode`. |
+| `422` | `execution_mode: ["value_is_invalid"]` | Not `execute_in_nozle` or `order_only`. |
+| `422` | `execute_at: ["invalid_date"]` | `execute_at` is not a future date. |
+| `422` | `execute_at: ["after_deal_expiration"]` | `execute_at` is on or after the earliest date inside the deal. |
+| `422` | `signed_document: ["invalid_format"]`, `["invalid_content_type"]`, `["file_too_large"]` | The file is not a data URI, not an allowed type, or 10 MB or larger. |
+| `422` | `customer: ["customer_not_found"]` | The customer was deleted. |
+| `422` | `base: ["concurrency_conflict"]` | Another request holds the quote. Retry. |
+
+<Info>
+The order's `execute_at` is not returned by the API. To know whether an order is scheduled, keep what you sent or read the order in the dashboard.
+</Info>
+
+## Void an order form
+
+```http
+POST /order_forms/{id}/void
+```
+
+Voids a `generated` form with `void_reason: "manual"` and voids its quote version with `void_reason: "cascade_of_voided"`. Emits `order_form.voided` and `quote.voided`. To change the offer, [clone](/api/quote-versions#clone-a-version) the version afterwards. A form in any other status returns `422` with `status: ["not_voidable"]`, so a signed form cannot be voided.

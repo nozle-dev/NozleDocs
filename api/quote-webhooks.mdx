@@ -1,0 +1,169 @@
+---
+title: "Quote and order webhooks"
+description: "The quote.*, order_form.* and order.* webhook events: when each is sent and what the payload contains."
+---
+
+Quotes, order forms and orders send webhooks to the endpoints you registered. Registration, signature headers, verification and retries are the same as for every other Nozle webhook: see [Receive Nozle webhooks](/api/receive-webhooks). Select these events with `event_types` on the endpoint, or receive every type by leaving it out.
+
+Each delivery is `{"webhook_type", "object_type", "organization_id", "<object_type>": {...}}`. The object is `quote`, `order_form` or `order`, built by the same serializers as the REST API ([Quotes](/api/quotes), [Order forms](/api/order-forms), [Orders](/api/orders)). Until January 19, 2027 each id key also appears with its old `lago_` name; the examples leave them out.
+
+<Info>
+A webhook reads the object when it is delivered, not when the event happened. If the object changed in between, the payload shows the newer state. During a normal delivery the delay is seconds, but a retry hours later shows the state of that moment. Use `webhook_type` for what happened and the object's `status` for where it is now.
+</Info>
+
+## Events
+
+| Event | Sent when | Object |
+|---|---|---|
+| `quote.created` | A quote is created in the dashboard | `quote` |
+| `quote.approved` | A version is [approved](/api/quote-versions#approve-a-version) | `quote` |
+| `quote.voided` | A version is voided: by you, by a [clone](/api/quote-versions#clone-a-version) replacing the draft, or because its order form was voided or expired | `quote` |
+| `order_form.created` | Approving a version created the order form | `order_form` |
+| `order_form.signed` | The form was [marked as signed](/api/order-forms#mark-an-order-form-as-signed) | `order_form` |
+| `order_form.voided` | The form was [voided](/api/order-forms#void-an-order-form) | `order_form` |
+| `order_form.expired` | The form reached its `expires_at` unsigned | `order_form` |
+| `order.created` | Signing created the order | `order` |
+| `order.executed` | The order was [executed](/api/orders#execute-an-order), by you or by its schedule | `order` |
+| `order.failed` | An execution attempt failed. One event per failed attempt | `order` |
+
+A typical path sends `quote.created`, then `quote.approved` and `order_form.created`, then `order_form.signed` and `order.created`, then `order.executed` (and, for `execute_in_nozle` on a one-off quote, `invoice.one_off_created`). Voiding an order form sends `order_form.voided` and `quote.voided`; an expiry sends `order_form.expired` and `quote.voided`. A clone sends `quote.voided` for the replaced draft and nothing for the new draft.
+
+## Quote events
+
+`quote.created`, `quote.approved` and `quote.voided` carry the quote and the **one version the event is about** in `version`, so a `quote.voided` from a clone describes the voided version, not its replacement. The version has no `content` or `billing_items`.
+
+```json
+{
+  "webhook_type": "quote.approved",
+  "object_type": "quote",
+  "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+  "quote": {
+    "nozle_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+    "number": "QT-2026-0008",
+    "order_type": "one_off",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "subscription_id": null,
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "created_at": "2026-10-22T14:23:03Z",
+    "updated_at": "2026-10-22T14:23:03Z",
+    "version": {
+      "nozle_id": "7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12",
+      "quote_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+      "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+      "version": 1,
+      "status": "approved",
+      "currency": "USD",
+      "billing_entity_code": "default",
+      "void_reason": null,
+      "approved_at": "2026-10-22T14:24:06Z",
+      "voided_at": null,
+      "created_at": "2026-10-22T14:23:03Z",
+      "updated_at": "2026-10-22T14:24:06Z"
+    }
+  }
+}
+```
+
+For `quote.voided`, `version.status` is `voided` and `version.void_reason` is `manual`, `superseded`, `cascade_of_voided` or `cascade_of_expired`.
+
+## Order form events
+
+`order_form.created`, `.signed`, `.voided` and `.expired` carry the order form as in [Order forms](/api/order-forms#the-order-form-object). Example, `order_form.expired`:
+
+```json
+{
+  "webhook_type": "order_form.expired",
+  "object_type": "order_form",
+  "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+  "order_form": {
+    "nozle_id": "c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44",
+    "number": "OF-2026-0003",
+    "status": "expired",
+    "void_reason": "expired",
+    "expires_at": "2026-12-01T00:00:00Z",
+    "signed_at": null,
+    "voided_at": "2026-10-22T14:20:51Z",
+    "signed_document_url": null,
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "quote_id": "3f1c8a52-6d0b-4c47-9a6e-2b7d5e1f9c01",
+    "quote_version_id": "7a2e4d90-1b3c-4f58-8e61-0c9d2a7b5e12",
+    "created_at": "2026-10-22T14:20:30Z",
+    "updated_at": "2026-10-22T14:20:51Z"
+  }
+}
+```
+
+## Order events
+
+`order.created`, `order.executed` and `order.failed` carry the order as in [Orders](/api/orders#the-order-object), without `billing_snapshot`. Example, `order.executed` for an order that created an invoice:
+
+```json
+{
+  "webhook_type": "order.executed",
+  "object_type": "order",
+  "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+  "order": {
+    "nozle_id": "91b6f3d2-0e4a-4c85-b7d1-5a8e2c6f3b70",
+    "number": "OR-2026-0001",
+    "status": "executed",
+    "order_type": "one_off",
+    "execution_mode": "execute_in_nozle",
+    "currency": "USD",
+    "executed_at": "2026-10-22T14:18:07Z",
+    "execution_record": {
+      "executed_at": "2026-10-22T14:18:07Z",
+      "execution_mode": "execute_in_nozle",
+      "invoice_id": "e2a7c5d1-4b93-4f08-a6d2-9c1b3e7f5a80",
+      "subscription_ids": [],
+      "terminated_subscription_ids": [],
+      "applied_coupon_ids": [],
+      "wallet_ids": [],
+      "errors": []
+    },
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "order_form_id": "c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44",
+    "created_at": "2026-10-22T14:17:39Z",
+    "updated_at": "2026-10-22T14:18:07Z"
+  }
+}
+```
+
+`order.failed` has `status: "failed"`, `executed_at: null` and the reason in `execution_record.errors`:
+
+```json
+{
+  "webhook_type": "order.failed",
+  "object_type": "order",
+  "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+  "order": {
+    "nozle_id": "91b6f3d2-0e4a-4c85-b7d1-5a8e2c6f3b70",
+    "number": "OR-2026-0003",
+    "status": "failed",
+    "order_type": "one_off",
+    "execution_mode": "execute_in_nozle",
+    "currency": "USD",
+    "executed_at": null,
+    "execution_record": {
+      "executed_at": null,
+      "execution_mode": "execute_in_nozle",
+      "invoice_id": null,
+      "subscription_ids": [],
+      "terminated_subscription_ids": [],
+      "applied_coupon_ids": [],
+      "wallet_ids": [],
+      "errors": ["customer_not_found"]
+    },
+    "organization_id": "1a901a90-1a90-1a90-1a90-1a901a901a90",
+    "customer_id": "5e0f9b3a-8c21-4d67-b0a4-1f6e3d9a7c52",
+    "order_form_id": "c4d8e1a7-52b9-4e03-a1f6-8b3d7c2e9a44",
+    "created_at": "2026-10-22T14:22:08Z",
+    "updated_at": "2026-10-22T14:22:14Z"
+  }
+}
+```
+
+## Handling these events
+
+Deliveries can arrive more than once and not in order. Deduplicate on the `X-Nozle-Unique-Key` header and decide from the object's current `status`: for example, treat `order.executed` as final only when `order.status` is `executed`, and use `order.failed` to alert someone, then call [execute](/api/orders#execute-an-order) again after the cause is fixed.
