@@ -5,6 +5,17 @@ description: Product and developer-platform updates from Nozle
 
 ## October 2026
 
+### Auto-pay with Razorpay: UPI, card and bank account (API 3.12.0, Engine 2.3.0)
+
+_October 22, 2026_
+
+- Customers can save a payment method so Nozle charges their invoices automatically, through one provider-neutral API. Send `save_payment_method: true` with a checkout, or call [Manage Payment Method](/api/manage-payment-method) later. With Razorpay the customer gets Nozle's setup page, picks UPI, card or bank account (eMandate), and authorizes the mandate on Razorpay. See [Auto-pay](/guides/billing/auto-pay).
+- Razorpay connections have **Auto-pay methods** (UPI and card by default, bank account optional) under **Enable recurring payments**. See [Auto-pay setup](/integrations/razorpay#auto-pay-setup).
+- Payment methods carry `type` (`card`, `upi`, `bank_debit`), `status` (`pending`, `active`, `paused`, `cancelled`, `rejected`, `inactive`), `max_amount_cents` and `expires_at`. New [List Payment Methods](/api/list-payment-methods) endpoint and `payment_method.created`, `payment_method.updated` and `payment_method.deleted` webhooks.
+- A failed auto-pay debit emails the customer a Pay button for the invoice instead of retrying the debit.
+- New error codes: `auto_pay_not_enabled`, `payment_method_not_enabled`, `customer_details_required`, `amount_exceeds_auto_pay_limit`, `no_payable_invoice`.
+- Nozle no longer stores card, UPI or bank details. It keeps provider IDs, the method type, status and mandate terms; brand and last digits are read live from the provider when shown. Payment receipts show only the method type.
+
 ### Engine webhook verification (Engine 2.0.3)
 
 _October 21, 2026_
@@ -19,7 +30,7 @@ _October 21, 2026_
 
 - Razorpay customers created in the dashboard, or assigned to a Razorpay connection without a link, can pay credit top-ups, invoice payment URLs and overdue-invoice payment links without a plan checkout first: the missing link is created on the next attempt (3.8.3). See [Razorpay](/integrations/razorpay#assign-the-connection-to-customers).
 - Razorpay customer sync links a buyer who already exists in your Razorpay account, sends a new request after the customer's details are corrected, reconciles requests with an unknown outcome, and sends the phone as E.164 digits (3.8.4).
-- **Retry payment** on an invoice whose UPI AutoPay debit failed debits the mandate again right away instead of doing nothing for 24 hours, and each failed attempt sends exactly one failure notification (3.8.5). See [Recurring payments with UPI AutoPay](/integrations/razorpay#recurring-payments-with-upi-autopay).
+- **Retry payment** on an invoice whose UPI AutoPay debit failed debits the mandate again right away instead of doing nothing for 24 hours, and each failed attempt sends exactly one failure notification (3.8.5). See [Auto-pay](/guides/billing/auto-pay#when-a-debit-fails).
 - Razorpay reconciliation stops checking abandoned checkouts after their expiry plus one hour and checks older operations hourly. Razorpay rate limits (HTTP `429`) on orders, links, debits, refunds and customer sync are retried instead of failing the refund or the collection (3.8.6). See [Reconciliation and rate limits](/integrations/razorpay#reconciliation-and-rate-limits).
 - Razorpay invoice and payment-request checkouts paid before their expiry settle the invoice even when the payment is processed later, and checkout status reports `needs_review` for a capture held behind another payment in progress (3.8.7). See [Status](/integrations/razorpay#status).
 - At a downgrade, the terminating invoice, the new plan's pay-in-advance fee and the `subscription.terminated` and `subscription.started` webhooks are produced only after the change is saved, so they always describe the committed state (3.8.8).

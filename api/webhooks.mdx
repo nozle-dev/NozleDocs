@@ -53,6 +53,8 @@ Nozle verifies the `X-Razorpay-Signature` header, an HMAC-SHA256 of the raw requ
 | payment.failed | Fetches the payment; an interactive order stays open for retry |
 | refund.processed, refund.failed | Updates the credit-note refund status |
 | payment.dispute.lost, payment.dispute.closed | Applies a lost dispute; a closed or won dispute is not treated as lost |
-| token.confirmed, token.rejected, token.cancelled, token.paused, token.resumed | Updates the UPI AutoPay mandate |
+| token.confirmed, token.rejected, token.cancelled, token.paused, token.resumed | Reads the token back from Razorpay and updates the auto-pay mandate (`payment_method.created` or `payment_method.updated` to you) |
+| invoice.paid, invoice.expired | Settles or expires an auto-pay registration link (Razorpay creates them as invoices) |
+| order.notification.failed | The pre-debit notice of an auto-pay debit failed: fails the debit and emails the customer the Pay button. `order.notification.delivered` is accepted and needs no action |
 
-See the [Razorpay integration](/integrations/razorpay#webhook-setup) for setup and the checkout flow.
+See the [Razorpay integration](/integrations/razorpay#webhook-setup) for setup and the checkout flow, and [Auto-pay](/guides/billing/auto-pay#statuses-and-webhooks) for the `payment_method.*` webhooks Nozle sends you.

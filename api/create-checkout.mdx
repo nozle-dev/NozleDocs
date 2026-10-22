@@ -53,6 +53,16 @@ Changing the plan of an existing subscription needs a [plan transition policy](/
 
 Use an `Idempotency-Key` header for the confirmed action and retain it across uncertain retries. A new-subscription checkout retried while its first attempt is unpaid reopens that attempt; see [Retry a new-subscription checkout](#retry-a-new-subscription-checkout). Invalidated or expired new quotes require a fresh preview/confirmation; replay of an already accepted action reuses its recorded checkout. See [Subscription self-service](/api/subscription-management) for quote, downgrade and recovery contracts.
 
+## Auto-pay
+
+<ParamField body="save_payment_method" type="boolean">
+  Also save the customer's payment method so Nozle charges later invoices automatically. Only for a subscription invoice. With Razorpay the result is `type: "hosted"` with Nozle's setup page as `payment_url`; Stripe Checkout saves the card anyway. `register_mandate` is the older name and still works. See [Auto-pay](/guides/billing/auto-pay).
+</ParamField>
+
+<ParamField body="payment_methods" type="string[]">
+  Razorpay only, with `save_payment_method`: the methods the setup page may offer, from `upi`, `card` and `bank_debit`. It narrows the methods enabled on the connection. If omitted, every enabled method is offered.
+</ParamField>
+
 ## Return URL
 
 <ParamField body="return_url" type="string">
@@ -78,7 +88,7 @@ Plan checkout:
 ## Response
 
 <ResponseField name="type" type="string" required>
-  `stripe`, `razorpay`, `processing`, `completed`, or `scheduled`. This endpoint never returns `hosted`. The SDK types still declare it, and only the deprecated `POST /credits/purchase` of the Engine API returns it. That endpoint requires an `Idempotency-Key` header and a `currency` field (the ISO 4217 code of the top-up package, for example `USD`), and answers `400` with the code `idempotency_key_required` or `currency_required` without them; a retry with the same key returns the first purchase. Use [Create Credit Top-up Purchase](/api/create-credit-top-up-purchase) (`POST /credit-top-up-purchases`) instead.
+  `stripe`, `razorpay`, `hosted`, `processing`, `completed`, or `scheduled`. `hosted` comes only from a Razorpay checkout with `save_payment_method`: redirect to its `payment_url`, Nozle's auto-pay setup page, and follow `checkout_id` with checkout status. Besides that, only the deprecated `POST /credits/purchase` of the Engine API returns it. That endpoint requires an `Idempotency-Key` header and a `currency` field (the ISO 4217 code of the top-up package, for example `USD`), and answers `400` with the code `idempotency_key_required` or `currency_required` without them; a retry with the same key returns the first purchase. Use [Create Credit Top-up Purchase](/api/create-credit-top-up-purchase) (`POST /credit-top-up-purchases`) instead.
 </ResponseField>
 
 <ResponseField name="client_secret" type="string">
@@ -107,7 +117,7 @@ Plan checkout:
 
 ### Razorpay and recovery fields
 
-A `razorpay` result supplies `checkout_id`, `order_id`, public `key_id`, `amount_cents`, `currency`, `expires_at`, and `invoice_id` or `plan_upgrade_intent_id`. A mandate checkout (`register_mandate: true`) adds `customer_id`, `recurring: true`, and `mandate_max_amount_cents`. Open the Razorpay modal, then verify the handler's signature on your backend. Activation requires captured payment and completed fulfillment. See [the Razorpay flow](/guides/billing/checkout#razorpay).
+A `razorpay` result supplies `checkout_id`, `order_id`, public `key_id`, `amount_cents`, `currency`, `expires_at`, and `invoice_id` or `plan_upgrade_intent_id`. A checkout with `save_payment_method: true` (or `register_mandate: true`) answers `hosted` instead, with `payment_url`, `checkout_id`, `amount_cents`, `currency`, `expires_at` and `invoice_id`. Open the Razorpay modal for a `razorpay` result, then verify the handler's signature on your backend. Activation requires captured payment and completed fulfillment. See [the Razorpay flow](/guides/billing/checkout#razorpay).
 
 A `processing` result supplies `checkout_id` and `status`. Razorpay returns it while the order is not ready yet or after it expired. Stripe returns it for a replayed quoted upgrade while the payment is complete and its webhook is pending. Recover it rather than starting another checkout. A bulk Entity checkout first answers `{"entity_subscription_checkout": {"type": "processing", "status": "open", "checkout_id": "...", ...}}`. The `status` of a `processing` result is an internal operation status. The nested `checkout` of an expired unpaid Razorpay order in checkout status is `{"type": "processing", "status": "ready"}` while the top-level `status` is `expired`. Both scoped verification and status recovery are described in [Subscription self-service](/api/subscription-management#payment-status-and-recovery).
 
@@ -220,6 +230,7 @@ The Engine checks the request in this order: valid JSON body, customer scope, th
 | `422` | `validation_errors` | For an invoice checkout, `error_details.base` is `invalid_invoice_status_or_payment_status` when the invoice is paid, voided, a draft, closed, failed or has nothing due. |
 | `422` | `razorpay_customer_connection_cannot_change` | The customer already started a Razorpay checkout and was moved to another Razorpay connection. Create a new customer instead. See the [Razorpay integration](/integrations/razorpay#assign-the-connection-to-customers). |
 | `404` | `payment_provider_not_found` | The customer's connection code matches no Razorpay connection. |
+| `422` | `validation_errors` | With `save_payment_method` on Razorpay, `error_details.base` is one of `auto_pay_not_enabled`, `payment_method_not_enabled`, `customer_details_required`, `amount_exceeds_auto_pay_limit` or `no_payable_invoice`. See [Auto-pay errors](/guides/billing/auto-pay#errors). A paid plan change cannot save a payment method yet and answers `razorpay_mandate_registration_unavailable`. |
 | `422` | `third_party_error` | The provider rejected the request, for example Razorpay with a wrong key secret. |
 | `422` | `subscription_and_idempotency_key_required` | `quote_id` sent without `subscription_id` or an `Idempotency-Key`. |
 | `503` | `credit_usage_unavailable` | The credit for the unused time of the old plan could not be computed. Nothing was applied. Retry later. |

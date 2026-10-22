@@ -5,12 +5,12 @@ api: "POST https://api.nozle.app/engine/api/v1/customers/{customer_id}/payment-m
 
 Base URL: `https://api.nozle.app/engine/api/v1`.
 
-Return the Stripe Billing Portal page where a customer adds or changes their payment method. Only Stripe customers have this page.
+Return the page where a customer adds or changes the payment method Nozle charges automatically: the Stripe Billing Portal for a Stripe customer, or Nozle's auto-pay setup page for a Razorpay customer whose connection has auto-pay on. See [Auto-pay](/guides/billing/auto-pay).
 
 **Auth:** secret key (`sk_`) with `payment:write`, or trusted internal auth. Publishable keys are always refused with `403`. A customer-scoped credential reaches only its own customer.
 
 <Info>
-Nozle stores no card data and never shows card details. The payment method lives at the payment provider, so this endpoint sends the customer there. Call it from your backend for the logged-in user or team, then redirect the browser to the returned `url`.
+Nozle stores no card, UPI or bank details. The payment method lives at the payment provider, so this endpoint sends the customer there. Call it from your backend for the logged-in user or team, then redirect the browser to the returned `url`.
 </Info>
 
 ## Request
@@ -23,6 +23,10 @@ Nozle stores no card data and never shows card details. The payment method lives
   Where Stripe sends the customer when they leave the Billing Portal. It must be an absolute HTTPS URL on an allowlisted origin, the same list as [checkout](/api/create-checkout#return-url). If omitted, Nozle uses the organization's default return URL. The body can be empty.
 </ParamField>
 
+<ParamField body="payment_methods" type="string[]">
+  Razorpay only: the auto-pay methods the setup page may offer, from `upi`, `card` and `bank_debit`. It narrows the methods enabled on the connection. If omitted, every enabled method is offered.
+</ParamField>
+
 ```json
 { "return_url": "https://app.example.com/settings/billing" }
 ```
@@ -32,15 +36,15 @@ Nozle stores no card data and never shows card details. The payment method lives
 Core's body is returned unchanged:
 
 <ResponseField name="manage_payment_method.provider" type="string" required>
-  Always `stripe`.
+  `stripe` or `razorpay`.
 </ResponseField>
 
 <ResponseField name="manage_payment_method.url" type="string" required>
-  A Stripe Billing Portal URL. Redirect the customer to it.
+  A Stripe Billing Portal URL, or Nozle's auto-pay setup page for Razorpay. Redirect the customer to it.
 </ResponseField>
 
 <ResponseField name="manage_payment_method.expires_at" type="string | null">
-  When the page stops working, as an RFC 3339 UTC timestamp. `null` for Stripe Billing Portal sessions.
+  When the page stops working, as an RFC 3339 UTC timestamp. `null` for Stripe Billing Portal sessions. The Razorpay setup page works for 24 hours.
 </ResponseField>
 
 ```json
@@ -55,7 +59,21 @@ Core's body is returned unchanged:
 
 ## Razorpay customers
 
-Razorpay customers have no payment method to manage here. They pay each invoice through a Razorpay payment link: when an invoice is finalized and no mandate charges it, Nozle emails the customer a payment request for that invoice with a **Pay invoice** button (the billing entity and the customer need an email address). The button always opens a current Razorpay payment link, also after an earlier link expired, and paying it marks the invoice paid. Dunning campaigns do not send a second request for such an invoice. For a Razorpay customer this endpoint answers `422 razorpay_pays_by_link` and creates nothing at Razorpay.
+With **Enable recurring payments** on the customer's Razorpay connection, the response is Nozle's auto-pay setup page:
+
+```json
+{
+  "manage_payment_method": {
+    "url": "https://api.nozle.app/core/payment_methods/setup?token=...",
+    "expires_at": "2026-10-23T09:30:00Z",
+    "provider": "razorpay"
+  }
+}
+```
+
+The page shows the customer's current auto-pay method and its status, lists the methods they can choose (UPI, card, bank account), and sends them to Razorpay to authorize the new mandate. UPI and card authorize ₹1, refunded automatically; a bank account authorizes nothing. Nothing is charged for the subscription here: once the mandate is confirmed it becomes the default, replaces the old mandate, and the customer's open subscription invoices are collected with it. Razorpay does not send the customer back to your app. Follow the result with the `payment_method.created` and `payment_method.updated` webhooks or the [payment methods list](/api/list-payment-methods). See [Auto-pay](/guides/billing/auto-pay).
+
+Without auto-pay on the connection, Razorpay customers pay each invoice through a Razorpay payment link: when an invoice is finalized and no mandate charges it, Nozle emails the customer a payment request for that invoice with a **Pay invoice** button (the billing entity and the customer need an email address). The button always opens a current Razorpay payment link, also after an earlier link expired, and paying it marks the invoice paid. Dunning campaigns do not send a second request for such an invoice. For such a customer this endpoint answers `422 razorpay_pays_by_link`, with `auto_pay_not_enabled` in `error_details.auto_pay`, and creates nothing at Razorpay.
 
 ## Errors
 
@@ -67,9 +85,11 @@ The request is checked in this order: valid JSON body, `return_url`, then Core.
 | `403` | — | A publishable key was used. The Engine answers with an `error` message, not a code. |
 | `404` | `customer_not_found` | Unknown customer. |
 | `422` | `no_linked_payment_provider` | The customer has no payment provider. |
-| `422` | `razorpay_pays_by_link` | The customer pays through Razorpay. Razorpay customers pay each invoice by payment link, so there is no payment method to manage. |
+| `422` | `razorpay_pays_by_link` | The customer pays through Razorpay and the connection has auto-pay off, so the customer pays each invoice by payment link. `error_details.auto_pay` is `["auto_pay_not_enabled"]`. |
+| `422` | `payment_method_not_enabled` | None of the requested `payment_methods` is enabled on the Razorpay connection, or a name is unknown. |
+| `422` | `customer_details_required` | Razorpay needs the customer's name, email and phone number for a mandate. |
 | `422` | `provider_not_supported` | The customer's provider is not Stripe (Adyen, Cashfree, Flutterwave, GoCardless and Moneyhash are not supported). |
-| `422` | `missing_payment_provider_customer` | The customer could not be created at Stripe. |
+| `422` | `missing_payment_provider_customer` | The customer could not be created at Stripe, or is not linked to its Razorpay connection. |
 
 For `422` errors the code is in `error_details`, for example `{"code": "validation_errors", "error_details": {"base": ["razorpay_pays_by_link"]}}`. Match on the code, never on the message text.
 
@@ -79,9 +99,9 @@ The SDK methods return the inner `manage_payment_method` object.
 
 | SDK | Method |
 | --- | --- |
-| Node | `client.managePaymentMethod(customerId, returnUrl?, { idempotencyKey? })` |
-| Python | `manage_payment_method(customer_id, return_url=None, *, idempotency_key=None)` |
-| Go | `ManagePaymentMethod(ctx, customerID, returnURL, key)` |
+| Node | `client.managePaymentMethod(customerId, returnUrl?, { idempotencyKey?, paymentMethods? })` |
+| Python | `manage_payment_method(customer_id, return_url=None, *, idempotency_key=None, payment_methods=None)` |
+| Go | `ManagePaymentMethod(ctx, customerID, returnURL, key, paymentMethods...)` |
 
 The idempotency option (`idempotencyKey`, `idempotency_key`, or `key` in Go) is optional. Send the same value when retrying the same request.
 

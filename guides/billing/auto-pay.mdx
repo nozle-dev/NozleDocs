@@ -1,0 +1,147 @@
+---
+title: Auto-pay
+description: Save a customer's payment method so Nozle charges renewals automatically, with Stripe or Razorpay
+---
+
+Auto-pay lets Nozle charge a customer's invoices without the customer paying each one. The customer saves a payment method once, at checkout or later, and Nozle charges every following invoice against it. You call the same Nozle API whatever the provider: Nozle sends the customer to the right provider page, and you never call Stripe or Razorpay yourself.
+
+<Info>
+Nozle stores no card, UPI or bank details. It keeps only the provider's references and the state of the payment method: the provider customer and payment method IDs, the method type, its status, whether it is the default, and the mandate terms (maximum amount, expiry). When the dashboard or the API shows a brand or last digits, Nozle reads them live from the provider for that response and does not save them. Payment receipts show only the method type.
+</Info>
+
+## Methods
+
+| Method | `type` | Stripe | Razorpay |
+|---|---|---|---|
+| Card | `card` | Yes | Yes, cards that support recurring payments |
+| UPI | `upi` | No | Yes, UPI Autopay |
+| Bank account | `bank_debit` | Stripe bank debits keep Stripe's type, for example `us_bank_account` | Yes, eMandate (netbanking or debit card authentication) |
+
+For Razorpay, you choose which methods your customers can use on the connection: **Settings > Billing settings > Integrations > Razorpay > Edit**, turn on **Enable recurring payments** and tick **UPI**, **Card** and **Bank account (eMandate)** under **Auto-pay methods** (UPI and card by default). Your Razorpay account must also have recurring payments enabled. See [Razorpay setup](/integrations/razorpay#auto-pay-setup).
+
+## Save a payment method at checkout
+
+Send `save_payment_method: true` with the [checkout](/api/create-checkout) of a subscription invoice. The customer pays the first invoice and saves the method in the same step.
+
+<Tabs>
+<Tab title="Node.js">
+```ts
+const checkout = await nozle.checkout(customerId, 'pro_monthly', returnUrl, {
+  savePaymentMethod: true,
+  paymentMethods: ['upi', 'card'], // optional: only offer these
+})
+if (checkout.type === 'hosted') redirect(checkout.payment_url)
+```
+</Tab>
+<Tab title="Python">
+```python
+checkout = nozle.checkout(
+    customer_id, "pro_monthly", return_url=return_url,
+    save_payment_method=True,
+    payment_methods=["upi", "card"],  # optional: only offer these
+)
+```
+</Tab>
+<Tab title="Go">
+```go
+save := true
+checkout, err := client.Checkout(ctx, nozle.CheckoutParams{
+  CustomerID: customerID, PlanCode: "pro_monthly", ReturnURL: returnURL,
+  SavePaymentMethod: &save,
+  PaymentMethods:    []string{"upi", "card"}, // optional: only offer these
+})
+```
+</Tab>
+<Tab title="HTTP">
+```bash
+curl -X POST https://api.nozle.app/engine/api/v1/checkout \
+  -H "Authorization: Bearer $NOZLE_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id": "cust_123", "plan_code": "pro_monthly", "save_payment_method": true, "payment_methods": ["upi", "card"]}'
+```
+</Tab>
+</Tabs>
+
+- **Stripe** returns the usual `stripe` result. Stripe Checkout saves the card for later charges anyway (except for customers in India and customers who pay with `crypto`), so `save_payment_method` changes nothing there.
+- **Razorpay** returns `type: "hosted"` with `payment_url` and `checkout_id`. Redirect the customer to `payment_url`.
+
+`payment_methods` narrows the methods the connection allows (`upi`, `card`, `bank_debit`). Leave it out to offer every enabled method. `register_mandate` still works as the old name of `save_payment_method`.
+
+## Manage or change it later
+
+To let an existing customer set up auto-pay, or replace the payment method they have, call [Manage Payment Method](/api/manage-payment-method) and redirect the customer to the returned `url`:
+
+```ts
+const { url } = await nozle.managePaymentMethod(customerId, returnUrl)
+```
+
+- **Stripe**: `url` is a Stripe Billing Portal page where the customer adds or changes a card.
+- **Razorpay**: `url` is Nozle's auto-pay setup page. It shows the current auto-pay method and its status, and the customer sets up a new one. Once the new mandate is confirmed it becomes the default, and the mandates it replaces are cancelled at Razorpay. If the new one is rejected, the old one stays active. Without auto-pay on the connection, the call answers `422 razorpay_pays_by_link` with `auto_pay_not_enabled`.
+
+The dashboard has the same action: **Manage payment method** on the customer's **Payments** tab, which also lists the customer's payment methods with their type and status.
+
+## What the customer sees
+
+| Provider | Flow |
+|---|---|
+| Stripe | Stripe Checkout at checkout, the Stripe Billing Portal when managing |
+| Razorpay | Nozle's setup page, where the customer picks UPI, card or bank account (skipped when only one method is allowed), then Razorpay's page for that method |
+
+On the Razorpay page the customer authorizes the mandate:
+
+| Method | At checkout | When managing (setup only) |
+|---|---|---|
+| UPI | Pays the first invoice and approves the UPI Autopay mandate in their UPI app | Pays ₹1, refunded automatically, and approves the mandate |
+| Card | Pays the first invoice with a card that supports recurring payments | Pays ₹1, refunded automatically |
+| Bank account | Authorizes an eMandate with netbanking or a debit card. Nothing is charged now: the first invoice is debited after the bank confirms the mandate | Authorizes an eMandate. Nothing is charged |
+
+Razorpay does not send the customer back to your app after the mandate. Follow the checkout with [checkout status](/integrations/razorpay#status) (`GET /checkout/{checkout_id}`) or the webhooks below, and show success only once the invoice is paid.
+
+## Timings
+
+- **Subscription activation.** A subscription becomes active only when its first invoice is paid, as for any checkout.
+- **Bank account.** The bank confirms an eMandate in up to 2 to 3 working days. At checkout, the first invoice is debited only after that, so the subscription stays waiting for payment until then.
+- **Renewals.** Nozle raises the debit when the invoice is issued. Razorpay sends the customer a pre-debit notice first, as RBI rules require. UPI is debited about 25 hours after the notice, a card about 36 hours after it, and a bank account settles 2 working days after the debit (T+2). The invoice is paid when the debit settles.
+
+## When a debit fails
+
+A debit can fail: the customer cancelled the mandate in their app or bank, the amount is above the mandate maximum, the pre-debit notice could not be sent, the card or bank declined it, or no outcome arrived in time (3 days for UPI, 4 for a card, 7 for a bank account). Nozle then:
+
+1. keeps the invoice pending and sends the `invoice.payment_failure` webhook;
+2. emails the customer a payment request with a **Pay** button for that invoice;
+3. does not debit the same invoice again on its own. Your dunning campaign still applies.
+
+The payment method stays usable for the next invoice unless the provider rejects or cancels it.
+
+## Statuses and webhooks
+
+Payment methods carry these fields in the [payment methods list](/api/list-payment-methods), in the dashboard and in the webhooks:
+
+| Field | Values |
+|---|---|
+| `type` | `card`, `upi`, `bank_debit`, or the provider's own type for other Stripe methods |
+| `status` | `pending` (waiting for the customer, bank or provider to confirm), `active` (charged automatically), `paused` (paused by the customer), `cancelled`, `rejected` (refused by the bank or provider), `inactive` (saved but not usable for automatic charges, for example a card without recurring support) |
+| `is_default` | The method Nozle charges first |
+| `max_amount_cents`, `expires_at` | Mandate terms. A debit above `max_amount_cents` is not attempted |
+
+Nozle sends these webhooks for Razorpay mandates. A Stripe payment method keeps its state at Stripe and has no `payment_method.*` webhook.
+
+| Webhook | Sent when |
+|---|---|
+| `payment_method.created` | A payment method is saved. A Razorpay mandate starts as `pending` |
+| `payment_method.updated` | Its status changes, for example a bank mandate confirmed days later, or a mandate paused |
+| `payment_method.deleted` | It is removed, replaced by a new one, or cancelled, and is no longer charged |
+
+The payload carries `payment_method` with the fields above and the provider references (`provider_method_id`, `payment_provider_code`), never card or bank details. See [Receive webhooks](/api/receive-webhooks) to verify and handle them.
+
+## Errors
+
+Codes in `error_details` of a `422 validation_errors` response:
+
+| Code | Cause |
+|---|---|
+| `auto_pay_not_enabled` | The customer's Razorpay connection has recurring payments off |
+| `payment_method_not_enabled` | None of the requested `payment_methods` is enabled on the connection, or a name is unknown |
+| `customer_details_required` | The customer needs a name, email and phone number for a Razorpay mandate |
+| `amount_exceeds_auto_pay_limit` | The invoice is above the connection's mandate maximum |
+| `no_payable_invoice` | The checkout is not for an unpaid INR subscription invoice |

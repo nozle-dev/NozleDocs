@@ -1,0 +1,95 @@
+---
+title: "List Payment Methods"
+api: "GET https://api.nozle.app/engine/api/v1/customers/{customer_id}/payment-methods"
+---
+
+Base URL: `https://api.nozle.app/engine/api/v1`.
+
+List the payment methods a customer has saved for [auto-pay](/guides/billing/auto-pay): their type, status and mandate terms.
+
+**Auth:** secret key (`sk_`) with `payment_method:read`, or trusted internal auth. Publishable keys are refused with `403`. A customer-scoped credential reaches only its own customer.
+
+<Info>
+Nozle stores no card, UPI or bank details, and this list returns none: only the provider's references and the state of each method.
+</Info>
+
+## Request
+
+<ParamField path="customer_id" type="string" required>
+  External customer ID.
+</ParamField>
+
+<ParamField query="page" type="integer">
+  Page number. Default `1`.
+</ParamField>
+
+<ParamField query="per_page" type="integer">
+  Results per page. Default `100`.
+</ParamField>
+
+## Response
+
+Core's body is returned unchanged:
+
+<ResponseField name="payment_methods" type="object[]" required>
+  The customer's payment methods that are not removed.
+
+  <Expandable title="payment method">
+    <ResponseField name="nozle_id" type="string">Nozle ID of the payment method.</ResponseField>
+    <ResponseField name="type" type="string | null">`card`, `upi`, `bank_debit`, or the provider's own type for other Stripe methods (for example `us_bank_account`).</ResponseField>
+    <ResponseField name="status" type="string">`pending`, `active`, `paused`, `cancelled`, `rejected` or `inactive`. Only `active` methods are charged. See [Statuses and webhooks](/guides/billing/auto-pay#statuses-and-webhooks).</ResponseField>
+    <ResponseField name="is_default" type="boolean">The method Nozle charges first.</ResponseField>
+    <ResponseField name="max_amount_cents" type="integer | null">Mandate maximum for one debit, in the currency's smallest unit (paise). `null` for methods without a mandate.</ResponseField>
+    <ResponseField name="expires_at" type="string | null">When the mandate expires, as an RFC 3339 UTC timestamp. `null` when it has no expiry.</ResponseField>
+    <ResponseField name="external_customer_id" type="string">Your customer ID.</ResponseField>
+    <ResponseField name="payment_provider_type" type="string">`stripe` or `razorpay`.</ResponseField>
+    <ResponseField name="payment_provider_code" type="string | null">Code of the provider connection.</ResponseField>
+    <ResponseField name="payment_provider_name" type="string | null">Name of the provider connection.</ResponseField>
+    <ResponseField name="provider_method_id" type="string">The provider's ID: a Stripe `pm_...` or a Razorpay `token_...`.</ResponseField>
+    <ResponseField name="created_at" type="string">When Nozle recorded it.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="meta" type="object" required>
+  Pagination: `current_page`, `next_page`, `prev_page`, `total_pages`, `total_count`.
+</ResponseField>
+
+```json
+{
+  "payment_methods": [
+    {
+      "nozle_id": "5eb02857-a71e-4ea2-bcf9-57d3a41bc6ba",
+      "is_default": true,
+      "type": "bank_debit",
+      "status": "pending",
+      "max_amount_cents": 1500000,
+      "expires_at": "2036-10-22T00:00:00Z",
+      "external_customer_id": "cust_123",
+      "payment_provider_type": "razorpay",
+      "payment_provider_code": "razorpay_live",
+      "payment_provider_name": "Razorpay",
+      "provider_method_id": "token_Abc123",
+      "created_at": "2026-10-22T09:30:00Z"
+    }
+  ],
+  "meta": { "current_page": 1, "next_page": null, "prev_page": null, "total_pages": 1, "total_count": 1 }
+}
+```
+
+## Errors
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `400` | `invalid_request` | The customer ID is empty. |
+| `403` | — | A publishable key was used, the key lacks `payment_method:read`, or a customer-scoped credential named another customer. |
+| `404` | `customer_not_found` | Unknown customer. |
+
+## SDKs
+
+| SDK | Method |
+| --- | --- |
+| Node | `client.listPaymentMethods(customerId)` |
+| Python | `list_payment_methods(customer_id)` |
+| Go | `ListPaymentMethods(ctx, customerID)` |
+
+The SDK methods return the `payment_methods` array of the first page.

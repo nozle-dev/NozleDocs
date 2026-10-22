@@ -3203,7 +3203,7 @@ paths:
       tags:
         - Customers
       summary: Manage a customer payment method
-      description: Returns the Stripe Billing Portal `url` where a customer adds or changes their payment method. Stripe only. Razorpay customers pay each invoice by payment link and get 422 razorpay_pays_by_link. Nozle stores no card data. Secret key only, publishable keys are refused with 403.
+      description: Returns the `url` where a customer adds or changes the payment method Nozle charges automatically. Stripe returns a Stripe Billing Portal page. Razorpay, when the connection has auto-pay (recurring payments) on, returns Nozle's auto-pay setup page; without auto-pay it answers 422 razorpay_pays_by_link with auto_pay_not_enabled in error_details.auto_pay. Nozle stores no card, UPI or bank details. Secret key only, publishable keys are refused with 403.
       operationId: manageCustomerPaymentMethod
       parameters:
         - name: customer_id
@@ -3223,9 +3223,14 @@ paths:
                   type: string
                   format: uri
                   description: HTTPS URL on an allowlisted origin that Stripe returns to. Defaults to the organization return URL.
+                payment_methods:
+                  type: array
+                  description: 'Razorpay only: the auto-pay methods the setup page may offer. Narrows the methods enabled on the connection; all of them when omitted.'
+                  items:
+                    $ref: '#/components/schemas/AutoPayMethod'
       responses:
         '200':
-          description: Stripe Billing Portal page
+          description: Stripe Billing Portal page, or Nozle's auto-pay setup page for Razorpay
           content:
             application/json:
               schema:
@@ -3241,14 +3246,16 @@ paths:
                     properties:
                       url:
                         type: string
-                        description: Stripe Billing Portal URL.
+                        description: Stripe Billing Portal URL, or Nozle's auto-pay setup page (`/payment_methods/setup?token=...`) for Razorpay.
                       provider:
                         type: string
                         enum:
                           - stripe
+                          - razorpay
                       expires_at:
                         type: [string, 'null']
                         format: date-time
+                        description: '`null` for Stripe. The Razorpay setup page works for 24 hours.'
         '400':
           description: invalid_return_url, or the body is not valid JSON.
         '401':
@@ -3258,11 +3265,45 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          description: One of no_linked_payment_provider, razorpay_pays_by_link (Razorpay customers pay each invoice by payment link), provider_not_supported, missing_payment_provider_customer.
+          description: One of no_linked_payment_provider, razorpay_pays_by_link (the Razorpay connection has auto-pay off, error_details.auto_pay is auto_pay_not_enabled), payment_method_not_enabled, customer_details_required, provider_not_supported, missing_payment_provider_customer.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiErrorUnprocessableEntity'
+  /customers/{customer_id}/payment-methods:
+    get:
+      servers:
+        - url: https://api.nozle.app/engine/api/v1
+          description: Engine payment methods list
+      tags:
+        - Customers
+      summary: List a customer's payment methods
+      description: The customer's saved payment methods for auto-pay, with their type, status and mandate terms. No card, UPI or bank details. Core's body passes through unchanged. Secret key with payment_method:read; publishable keys are refused with 403.
+      operationId: listCustomerPaymentMethods
+      parameters:
+        - name: customer_id
+          in: path
+          description: The customer external unique identifier (provided by your own application).
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+      responses:
+        '200':
+          description: The customer's payment methods
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethodsPaginated'
+        '400':
+          description: invalid_request, the customer ID is empty.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: A publishable key was used, the caller lacks payment_method:read, or a customer-scoped credential named another customer.
+        '404':
+          $ref: '#/components/responses/NotFound'
   /events:
     post:
       servers:
@@ -15617,6 +15658,123 @@ webhooks:
       responses:
         '200':
           description: Return a 200 status to indicate that the data was received successfully
+  payment_method_created:
+    post:
+      operationId: paymentMethodCreated
+      summary: A payment method (an auto-pay mandate) has been saved for a customer
+      description: A payment method (an auto-pay mandate) has been saved for a customer. Sent for Razorpay auto-pay mandates. The payload has no card, UPI or bank details.
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: The payment method
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - payment_method
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - payment_method.created
+                object_type:
+                  type: string
+                  enum:
+                    - payment_method
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                payment_method:
+                  $ref: '#/components/schemas/PaymentMethodObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  payment_method_updated:
+    post:
+      operationId: paymentMethodUpdated
+      summary: The status of a payment method has changed, for example a bank mandate was confirmed
+      description: The status of a payment method has changed, for example a bank mandate was confirmed. Sent for Razorpay auto-pay mandates. The payload has no card, UPI or bank details.
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: The payment method
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - payment_method
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - payment_method.updated
+                object_type:
+                  type: string
+                  enum:
+                    - payment_method
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                payment_method:
+                  $ref: '#/components/schemas/PaymentMethodObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
+  payment_method_deleted:
+    post:
+      operationId: paymentMethodDeleted
+      summary: A payment method has been removed and will no longer be charged
+      description: A payment method has been removed and will no longer be charged. Sent for Razorpay auto-pay mandates. The payload has no card, UPI or bank details.
+      parameters:
+        - $ref: '#/components/parameters/webhook_signature'
+        - $ref: '#/components/parameters/webhook_signature_algorithm'
+        - $ref: '#/components/parameters/webhook_unique_key'
+      requestBody:
+        description: The payment method
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - webhook_type
+                - object_type
+                - organization_id
+                - payment_method
+              properties:
+                webhook_type:
+                  type: string
+                  enum:
+                    - payment_method.deleted
+                object_type:
+                  type: string
+                  enum:
+                    - payment_method
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Unique identifier of the organization, created by Nozle.
+                  example: 1a901a90-1a90-1a90-1a90-1a901a901a90
+                payment_method:
+                  $ref: '#/components/schemas/PaymentMethodObject'
+      responses:
+        '200':
+          description: Return a 200 status to indicate that the data was received successfully
 components:
   parameters:
     page:
@@ -23696,6 +23854,23 @@ components:
           type: string
           example: https://foo.bar
           description: The new generated Payment Provider Checkout URL for the Customer.
+    AutoPayMethod:
+      type: string
+      description: 'An auto-pay method: `upi` (UPI Autopay), `card`, or `bank_debit` (bank account, Razorpay eMandate).'
+      enum:
+        - upi
+        - card
+        - bank_debit
+    PaymentMethodStatus:
+      type: string
+      description: '`pending`: waiting for the customer, bank or provider to confirm. `active`: charged automatically. `paused`: paused by the customer. `cancelled`: removed or replaced. `rejected`: refused by the bank or provider. `inactive`: saved but not usable for automatic charges.'
+      enum:
+        - pending
+        - active
+        - paused
+        - cancelled
+        - rejected
+        - inactive
     PaymentMethodObject:
       type: object
       required:
@@ -23742,6 +23917,30 @@ components:
           type: string
           description: Unique identifier of the payment method within the payment provider.
           example: pm_1N8ZQX2eZvKYlo2CkL9Y8XYZ
+        external_customer_id:
+          type: string
+          description: External ID of the customer the payment method belongs to.
+          example: cust_123
+        type:
+          type:
+            - string
+            - 'null'
+          description: '`card`, `upi`, `bank_debit` (a Razorpay eMandate), or the provider''s own type for other Stripe methods.'
+          example: card
+        status:
+          $ref: '#/components/schemas/PaymentMethodStatus'
+        max_amount_cents:
+          type:
+            - integer
+            - 'null'
+          description: Mandate maximum for one debit, in the currency's smallest unit. `null` without a mandate.
+          example: 1500000
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When the mandate expires. `null` when it has no expiry.
         created_at:
           type: string
           format: date-time
@@ -30315,6 +30514,14 @@ components:
         quote_id:
           type: string
           description: Opaque signed quote from `POST /subscriptions/preview`. Core requires `subscription_id` and an `Idempotency-Key` with it.
+        save_payment_method:
+          type: boolean
+          description: Also save the payment method for auto-pay. Provider-neutral name of `register_mandate`. With Razorpay the result is `hosted` with Nozle's setup page as `payment_url`; Stripe Checkout saves the card anyway.
+        payment_methods:
+          type: array
+          description: 'With `save_payment_method`, Razorpay only: the methods the setup page may offer. Narrows the methods enabled on the connection.'
+          items:
+            $ref: '#/components/schemas/AutoPayMethod'
     BillingCheckoutResult:
       type: object
       required:

@@ -11,7 +11,7 @@ Nozle uses Razorpay to collect INR payments through the Razorpay checkout modal 
 - The key secret for that Key ID.
 - A webhook secret that you choose. You set the same value in Nozle and in Razorpay.
 - Plans, invoices and top-up packages priced in INR. Razorpay checkout supports only INR.
-- UPI AutoPay enabled on your Razorpay account, only if you want recurring mandates.
+- Recurring payments enabled on your Razorpay account, only if you want [auto-pay](/guides/billing/auto-pay). See [Auto-pay setup](#auto-pay-setup).
 - A Nozle public API URL that Razorpay can reach.
 
 ## Setup
@@ -25,7 +25,8 @@ Connect Razorpay in the Nozle dashboard under **Settings > Billing settings > In
 | **Key ID** | `rzp_test_...` or `rzp_live_...`. It is set once and cannot be edited |
 | **Key secret** | The secret for the Key ID. Required when you connect. Stored encrypted. Leave it blank when editing to keep the stored value |
 | **Webhook secret** | The secret you will also enter in Razorpay. Required when you connect. Leave it blank when editing to keep the stored value |
-| **Enable recurring payments** | Optional. Lets customers authorize UPI AutoPay mandates |
+| **Enable recurring payments** | Optional. Lets customers set up [auto-pay](/guides/billing/auto-pay) |
+| **Auto-pay methods** | Shown while recurring payments are on. Tick **UPI**, **Card** and **Bank account (eMandate)**: the methods customers can choose. UPI and card by default; at least one |
 | **Mandate maximum (paise)** | Required when recurring payments are on. A whole number of paise, at least `100` |
 
 The dashboard keeps **Connect** disabled until the Key ID matches `rzp_test_` or `rzp_live_`, and, with recurring payments on, until the mandate maximum is a whole number of at least `100`. Nozle checks the credentials with one authenticated Razorpay call when you connect or change the key secret. Credentials Razorpay rejects fail with `422 third_party_error`, and nothing is saved.
@@ -54,7 +55,7 @@ To assign the connection from code, send `billing_configuration.payment_provider
 | **Payment links** | A hosted Razorpay payment link for invoice payment URLs, credit top-ups and overdue payment requests |
 | **Subscriptions** | Managed in Nozle. Paid plans activate only after the payment is captured |
 | **Credit top-ups** | Paid with a Razorpay payment link. Credits are granted once the top-up invoice is fully paid |
-| **Recurring payments** | Optional UPI AutoPay mandates for subscription renewals |
+| **Auto-pay** | Optional UPI, card and bank account (eMandate) mandates, charged by Nozle for each invoice. See [Auto-pay](/guides/billing/auto-pay) |
 | **Refunds and disputes** | Credit-note refunds are sent to Razorpay. Lost disputes update the invoice |
 | **Webhooks** | You configure the webhook in Razorpay. Nozle verifies every request |
 
@@ -76,7 +77,9 @@ https://api.nozle.app/core/webhooks/razorpay/{payment_provider_id}
 | `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `payment_link.paid` | Payments. On each one Nozle fetches the payment from Razorpay and settles it only once it is captured |
 | `refund.processed`, `refund.failed` | Refund status |
 | `payment.dispute.lost`, `payment.dispute.closed` | Disputes |
-| `token.confirmed`, `token.rejected`, `token.cancelled`, `token.paused`, `token.resumed` | UPI AutoPay mandates |
+| `token.confirmed`, `token.rejected`, `token.cancelled`, `token.paused`, `token.resumed` | Auto-pay mandates |
+| `invoice.paid`, `invoice.expired` | Auto-pay registration links (Razorpay creates them as invoices) |
+| `order.notification.failed` (and `order.notification.delivered`, which needs no action) | The pre-debit notice of an auto-pay debit. A failed notice fails the debit |
 
 Nozle computes an HMAC-SHA256 of the raw request body with the webhook secret and compares it with the `X-Razorpay-Signature` header. A request is answered with `400` when:
 
@@ -88,7 +91,7 @@ Nozle computes an HMAC-SHA256 of the raw request body with the webhook secret an
 
 A valid request is queued and answered with `200`. Nozle de-duplicates on the event ID, so a repeated event never settles twice.
 
-If the webhook is missing or blocked, Razorpay can capture the payment but Nozle is not told. A captured order then settles only when your backend calls verify or status, or when the reconciliation job that runs every five minutes reaches it. Dispute and mandate events are never received.
+If the webhook is missing or blocked, Razorpay can capture the payment but Nozle is not told. A captured order then settles only when your backend calls verify or status, or when the reconciliation job that runs every five minutes reaches it. The same job reads auto-pay registration links and mandates back from Razorpay, so auto-pay keeps working, only later. Dispute events are never received.
 
 ## Checkout flow
 
@@ -124,7 +127,7 @@ If prepaid credits fully cover the invoice, Nozle returns a completed checkout a
 - `amount_cents` is in paise.
 - A paid upgrade returns `plan_upgrade_intent_id` instead of `invoice_id`.
 - An Entity checkout adds `external_entity_id` and `external_subscription_id`. Single-Entity and bulk Entity checkouts both return a `razorpay` result.
-- A mandate checkout also returns `customer_id` (a Razorpay customer ID), `recurring: true` and `mandate_max_amount_cents`. The customer needs a name, email and phone number.
+- A checkout with `save_payment_method: true` (or `register_mandate: true`) does not return a `razorpay` result: it returns `type: "hosted"` with `payment_url` and `checkout_id`. See [Auto-pay](/guides/billing/auto-pay).
 - An invoice checkout order stays open for 24 hours. A paid upgrade stays open for 35 minutes. A new-subscription, single Entity or bulk Entity checkout order stays open for 23 hours (`expires_at`).
 - An upgrade is refused with `409 subscription_change_pending` while the subscription has a scheduled cancellation or plan change. Cancelling at period end or scheduling a plan change expires an open upgrade order.
 - When an upgrade's 35 minutes pass, Nozle fetches the order's payments before it reports the upgrade expired. A payment captured in time is settled and the upgrade is applied, even if its webhook has not arrived. A payment still in progress, or a Razorpay error, answers `409 plan_upgrade_checkout_in_progress`. An order without a payment expires, and a new checkout creates a new order. Once a late payment is applied, a new checkout of the same plan answers `422 plan_already_active`. See [Upgrade checkout that ran out of time](/api/create-checkout#upgrade-checkout-that-ran-out-of-time).
@@ -222,7 +225,7 @@ new Razorpay({
 }).open()
 ```
 
-For a mandate checkout, also pass `customer_id: checkout.customer_id` and `recurring: '1'`.
+A checkout that saves a payment method returns `type: "hosted"` instead: redirect to its `payment_url`, do not open the modal.
 
 ### React
 
@@ -323,7 +326,7 @@ Nozle uses a Razorpay payment link where the customer is not inside your checkou
 
 Neither result has a checkout ID, so there is nothing to poll. Redirect the customer to `payment_url`. The `payment_link.paid` webhook settles it, Payment links are not verified with the verify call, which is for orders.
 
-`POST /checkout` never returns `type: "hosted"` for Razorpay: it returns an order. Only the deprecated `POST https://api.nozle.app/engine/api/v1/credits/purchase` returns `type: "hosted"` with a `payment_url`. That endpoint requires an `Idempotency-Key` header and a `currency` field (the ISO 4217 code of the top-up package, for example `USD`), and answers `400` with the code `idempotency_key_required` or `currency_required` without them; a retry with the same key returns the first purchase. Use [Create Credit Top-up Purchase](/api/create-credit-top-up-purchase) (`POST /credit-top-up-purchases`) instead. The SDK result types still declare `hosted`.
+`POST /checkout` returns `type: "hosted"` for Razorpay only with `save_payment_method`, and then `payment_url` is Nozle's auto-pay setup page, not a payment link. Otherwise it returns an order. Besides that, only the deprecated `POST https://api.nozle.app/engine/api/v1/credits/purchase` returns `type: "hosted"` with a `payment_url`. That endpoint requires an `Idempotency-Key` header and a `currency` field (the ISO 4217 code of the top-up package, for example `USD`), and answers `400` with the code `idempotency_key_required` or `currency_required` without them; a retry with the same key returns the first purchase. Use [Create Credit Top-up Purchase](/api/create-credit-top-up-purchase) (`POST /credit-top-up-purchases`) instead. The SDK result types still declare `hosted`.
 
 ## Credit top-ups
 
@@ -335,18 +338,18 @@ A credit top-up for a Razorpay customer returns a Razorpay payment link as `paym
 | An INR customer and a USD package | `422 validation_errors` with `customer_currency_mismatch` in `error_details.currency` |
 | A customer with no payment provider | `422 validation_errors` with `no_linked_payment_provider` |
 
-## Recurring payments with UPI AutoPay
+## Auto-pay setup
 
-Renewals are charged automatically only for a confirmed UPI AutoPay mandate. Otherwise Nozle does not charge, and the customer pays the invoice through a new checkout or payment link.
+Auto-pay is described in the provider-neutral [Auto-pay](/guides/billing/auto-pay) guide: how a customer saves a payment method at checkout or later, what they see, timings, failures, statuses and webhooks. This section covers only what to set up on Razorpay.
 
-To register a mandate:
+1. **Enable recurring payments on your Razorpay account.** Ask Razorpay support to enable recurring payments for the methods you want: UPI Autopay, recurring cards, and eMandate for bank accounts. Ask also for charge-at-will (server-to-server recurring payments, `payments/create/recurring`): Nozle raises every debit itself, and without it Razorpay refuses the debits with `The requested URL was not found on the server.`, so each invoice falls back to the Pay-button email.
+2. **Choose the methods in Nozle.** Edit the connection, turn on **Enable recurring payments**, tick the **Auto-pay methods** your account supports and set **Mandate maximum (paise)**, the most one debit may take. Nozle authorizes mandates with that maximum.
+3. **Enable the webhooks.** Besides the payment and refund events, enable `token.*`, `invoice.paid`, `invoice.expired` and `order.notification.*` (see [Webhook setup](#webhook-setup)). Auto-pay works without them through reconciliation, but status changes then arrive later.
+4. **Give customers a name, email and phone number.** Razorpay needs all three for a mandate; without them auto-pay answers `customer_details_required`.
 
-1. Turn on **Enable recurring payments** and set the mandate maximum on the connection. Your Razorpay account must have UPI AutoPay enabled.
-2. Create the checkout for a subscription invoice with `registerMandate: true` (`register_mandate` in HTTP and Python). The customer needs a name, email and phone number.
-3. Open the modal with `customer_id` and `recurring: '1'`. Nozle creates the order as a UPI authorization with the connection's maximum amount.
-4. Razorpay sends `token.confirmed`. Only then does the mandate become usable, and only for the subscriptions covered by that registration.
+Nozle creates a Razorpay registration link (`subscription_registration/auth_links`) for the method the customer picks on Nozle's setup page, so you never call Razorpay's subscription or token APIs. Razorpay sends the pre-debit notice to the customer before each debit.
 
-For a renewal, Nozle uses a confirmed, unexpired UPI mandate that covers every subscription on the invoice and whose maximum is at least the amount due. If the debit is rejected, the invoice returns to needing an interactive payment and Nozle sends the invoice payment-failure notification, once per failed attempt. **Retry payment** on that invoice (dashboard, API or dunning) debits the confirmed mandate again right away with a new order, instead of doing nothing for 24 hours. A retry that cannot debit sends no further notification.
+Auto-pay calls answer the provider-neutral codes listed in [Auto-pay](/guides/billing/auto-pay#errors). The codes below are the older Razorpay names; a paid plan change sent with `save_payment_method` still answers `razorpay_mandate_registration_unavailable`.
 
 Mandate registration errors:
 
@@ -386,8 +389,8 @@ Checkout errors that are specific to Razorpay. See [Create checkout](/api/create
 ## Limits
 
 - INR only. Cross-currency collection is not enabled.
-- Cards and UPI through the interactive checkout, and UPI AutoPay mandates for subscription invoices.
-- Not enabled: standalone zero-value or trial mandates, hosted mandate-registration links, recurring cards and arbitrary grouped automatic debits.
+- Cards and UPI through the interactive checkout, and auto-pay (UPI, card and bank account mandates) for subscription invoices.
+- Not enabled: trial mandates, saving a payment method during a paid plan change, and arbitrary grouped automatic debits.
 - Overdue invoices can be grouped into one payment link. Credit top-up and prepaid-credit invoices cannot be grouped and are collected individually.
 - The Key ID of a connection cannot change.
 
@@ -409,5 +412,5 @@ Checkout errors that are specific to Razorpay. See [Create checkout](/api/create
 Test the flows you use with a test Key ID connection before you connect live keys. These points came up in test-mode runs of the checkout, with a signed webhook, on a local stack:
 
 - The test card `4111 1111 1111 1111` is rejected by many Razorpay test accounts, which accept domestic cards only. Use a domestic test card such as the Visa `4386 2894 0766 0153`, and choose **Success** on the bank page.
-- UPI collect and UPI AutoPay are not available in every test account, so test a mandate checkout only in an account that has them.
+- UPI collect, UPI Autopay, recurring cards, eMandate and charge-at-will are not enabled in every test account. A Razorpay page that says "No appropriate payment method found" means the method is off for the account. Test auto-pay only in an account that has the methods you offer.
 - The Razorpay modal rejects obviously fake phone numbers. Enter a plausible number.
