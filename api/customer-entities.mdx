@@ -61,9 +61,9 @@ Content-Type: application/json
 
 The upsert payload is a complete snapshot. When changing only status, send the current `name` and `metadata` so they are not cleared.
 
-`status` is required. `name` is at most 255 characters. `metadata` is a JSON object of at most 64 KiB. Unknown fields return `400 invalid_request`. These status changes are allowed: `active` to `suspended` or `deleted`, `suspended` to `active` or `deleted`, and `deleted` to `active`. Any other change returns `422 entity_status_transition_invalid`.
+`status` is required. `name` is at most 255 characters. `metadata` is a JSON object of at most 64 KiB. Unknown fields return `400 invalid_request`. These status changes are allowed: `active` to `suspended` or `deleted`, and `suspended` to `active` or `deleted`. `active` on a deleted Entity creates a new Entity with a new `id` (action `created`); the deleted Entity stays in history and keeps its subscription, grants, and allocations. Any other change from `deleted` returns `422 entity_status_transition_invalid`.
 
-A new Entity returns `201`. An update, an unchanged Entity, or a replay returns `200`. The body is `{ "action", "entity", "replayed" }`. `action` is one of `created`, `updated`, `unchanged`, `activated`, `reactivated`, `suspended`, or `deleted`.
+A new Entity returns `201`. An update, an unchanged Entity, or a replay returns `200`. The body is `{ "action", "entity", "replayed" }`. `action` is one of `created`, `updated`, `unchanged`, `activated`, `suspended`, or `deleted`. `reactivated` is no longer returned; earlier responses and status history may still contain it.
 
 Entity lifecycle operations never create billing events. If your product bills
 per seat, your backend must track that seat separately through the Events API.

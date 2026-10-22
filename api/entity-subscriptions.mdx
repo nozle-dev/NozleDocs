@@ -16,7 +16,7 @@ Customer: workspace_123
 └── Entity: user_43  → Max annual
 ```
 
-Nozle validates the live Entity before creating or changing its subscription. Suspended or deleted Entities cannot start checkout. A newly created Entity that reuses an older external ID cannot inherit the older Entity's subscription.
+Nozle validates the live Entity before creating or changing its subscription. Suspended or deleted Entities cannot start checkout. A newly created Entity that reuses the external ID of a deleted Entity cannot inherit the older Entity's subscription: `PUT` returns `entity_incarnation_mismatch`. Deleting an Entity does not cancel its subscription, so cancel it, and once it has ended remove the identity before you subscribe the new Entity.
 
 ## Ensure a subscription identity
 

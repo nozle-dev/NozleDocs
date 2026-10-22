@@ -10635,7 +10635,7 @@ paths:
             entity, err := client.GetEntity(ctx, "cust_123", "user_42")
     put:
       summary: Create or update a customer Entity
-      description: Creates the Entity or replaces its name, status and metadata. The body is a complete snapshot. Entity lifecycle changes never create billing events. When the Entity becomes active (created, activated or reactivated), its credit grants are scheduled. The body is at most 128 KiB. Requires an organization secret key, or trusted internal authentication. A secret key needs `entity:write`. Publishable keys are rejected.
+      description: Creates the Entity or replaces its name, status and metadata. The body is a complete snapshot. Entity lifecycle changes never create billing events. When the Entity becomes active (created or activated), its credit grants are scheduled. `active` on a deleted Entity creates a new Entity with a new id. The body is at most 128 KiB. Requires an organization secret key, or trusted internal authentication. A secret key needs `entity:write`. Publishable keys are rejected.
       operationId: engineUpsertCustomerEntity
       tags:
         - Entities
@@ -32030,7 +32030,7 @@ components:
             - active
             - suspended
             - deleted
-          description: 'Required. Allowed transitions: `active` to `suspended` or `deleted`; `suspended` to `active` or `deleted`; `deleted` to `active` (reactivation). Any other change returns `422 entity_status_transition_invalid`.'
+          description: 'Required. Allowed transitions: `active` to `suspended` or `deleted`; `suspended` to `active` or `deleted`. `active` on a deleted Entity creates a new Entity with a new id (action `created`); the deleted Entity stays in history. Any other change returns `422 entity_status_transition_invalid`.'
         metadata: &id023
           type: object
           additionalProperties: true

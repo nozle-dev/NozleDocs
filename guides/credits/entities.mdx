@@ -10,7 +10,7 @@ Customer  = workspace or company
 Entity    = one stable subject inside that customer
 ```
 
-An Entity belongs to exactly one customer and organization. Recreating an Entity with the same external ID produces a different incarnation; financial history remains bound to the original durable Entity UUID.
+An Entity belongs to exactly one customer and organization. Creating an Entity again with the external ID of a deleted Entity produces a new Entity with a new UUID; the deleted Entity and its financial history stay bound to the original UUID.
 
 ## Pool policies
 
@@ -59,13 +59,18 @@ Entities can be `active`, `suspended`, or `deleted`.
 
 - Active Entities can read and spend according to their pool policy.
 - Suspension or deletion blocks new usage, expires unused Entity subscription grants, and returns unused allocated top-ups to their original parents.
+- Activating a suspended Entity keeps its UUID, balances, and subscription. The action is `activated`, and it does not mint duplicate period grants.
+- Deletion is final for that Entity. A `PUT` with `status: active` on a deleted external ID creates a new Entity with a new UUID and returns `created`. The deleted Entity stays in history, and the new Entity starts without its grants, allocations, or subscription.
 - Operations, allocations, source provenance, and status history remain immutable.
-- Reactivation does not reuse an older incarnation's idempotency results or mint duplicate period grants.
+
+<Warning>
+Deleting an Entity does not cancel its Entity subscription; the subscription keeps billing. [Cancel it](/api/entity-subscriptions#cancel) before or right after you delete the Entity. A new Entity with the same external ID cannot use the old subscription: `PUT /entities/{id}/subscription` returns `entity_incarnation_mismatch` until the old subscription has ended and you [remove its identity](/api/entity-subscriptions#remove-an-unused-identity).
+</Warning>
 
 ## Seat billing
 
 Entities and billable seats are separate contracts. Creating, suspending,
-reactivating, or deleting an Entity never changes billed usage.
+activating, or deleting an Entity never changes billed usage.
 
 Entity subscriptions are also separate from credit pools and seat metrics. Use an Entity subscription only when that Entity owns an independent plan. Credit allocation still follows the configured pool policy, while seat billing still follows explicit usage events.
 
