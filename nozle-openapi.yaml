@@ -8632,7 +8632,7 @@ paths:
       tags:
         - Webhook Endpoints
       summary: Rotate the secret of a webhook endpoint
-      description: Creates a new `whsec_` secret. The previous secret stays valid for 24 hours, `previous_secret_expires_at` says until when, and both signatures are sent in `webhook-signature` meanwhile. Send an empty body. Needs the `webhook_endpoint` write permission.
+      description: Creates a new `whsec_` secret. The previous secret stays valid for 24 hours, `previous_secret_expires_at` says until when, and both signatures are sent in `webhook-signature` meanwhile. Another rotation before then answers `422` `previous_secret_in_grace_period` with `previous_secret_expires_at` in the body, and changes nothing. Send an empty body. Needs the `webhook_endpoint` write permission.
       operationId: rotateWebhookEndpointSecret
       responses:
         '200':
@@ -15557,6 +15557,7 @@ paths:
                       limit: '500'
                       spent: '500.04'
                       held: '0'
+                      pending: '0'
                       remaining: '0'
                       currency: USD
                       period: billing_period
@@ -47085,6 +47086,7 @@ components:
         - limit
         - spent
         - held
+        - pending
         - remaining
         - currency
         - period
@@ -47113,10 +47115,14 @@ components:
           type: string
           description: Estimated spend reserved by open budget holds.
           example: '7.5'
+        pending:
+          type: string
+          description: Engine 2.66.1. Estimated spend of usage already accepted but not yet booked into `spent`, in the same currency. Usually `0` or small; it grows while booking lags.
+          example: '2.5'
         remaining:
           type: string
-          description: '`limit` minus `spent` and `held`, never below 0.'
-          example: '80'
+          description: '`limit` minus `spent`, `held` and `pending`, never below 0.'
+          example: '77.5'
         currency:
           type: string
           example: USD
@@ -47147,7 +47153,7 @@ components:
             - ok
             - warning
             - exceeded
-          description: '`exceeded` when `spent` plus `held` reaches `limit` (a soft limit too, though it never refuses); `warning` once it reaches a threshold of the limit below 100; else `ok`.'
+          description: '`exceeded` when `spent`, `held` and `pending` together reach `limit` (a soft limit too, though it never refuses); `warning` once they reach a threshold of the limit below 100; else `ok`.'
         as_of:
           type:
             - string
@@ -47171,7 +47177,8 @@ components:
         limit: '500'
         spent: '412.5'
         held: '7.5'
-        remaining: '80'
+        pending: '2.5'
+        remaining: '77.5'
         currency: USD
         period: billing_period
         period_start: '2026-11-01T00:00:00Z'
@@ -47404,6 +47411,7 @@ components:
           limit: '500'
           spent: '499.95'
           held: '0'
+          pending: '0'
           remaining: '0.05'
           currency: USD
           period: billing_period
