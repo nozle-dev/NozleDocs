@@ -6,6 +6,17 @@ rss: true
 
 SDK release notes have their own pages: [Node.js](/sdks/node/changelog), [React](/sdks/react/changelog), [Python](/sdks/python/changelog) and [Go](/sdks/go/changelog). Subscribe to this page, or any of those, with the RSS button at the top.
 
+<Update label="Unreleased">
+
+## Stability fixes (Core 11.65.1, Engine 2.66.1, not yet released)
+
+- **Spend limits count unbooked usage.** Budgets add `pending`: the estimated spend of usage the Engine accepted but has not booked into `spent` yet. `remaining`, `status` and the hard-limit check on `/can`, `/usage/check`, `/usage/track`, holds and the LLM proxy include it, so a refusal no longer waits for booking to catch up. See [List Customer Budgets](/api/list-customer-budgets).
+- **One webhook secret rotation per 24 hours.** A second rotation dropped the previous secret while it was still in its grace period. It is now refused with `422` `previous_secret_in_grace_period` and `previous_secret_expires_at` until the previous secret expires. See [Rotate the secret](/api/receive-webhooks#rotate-the-secret).
+- **Regenerating a voided invoice.** An empty fee list, an unknown fee or a fee that cannot be applied now answers `422` under `fees`, and nothing is created. Before, the invoice was finalized without those fees.
+- **Provider secrets masked.** The Cashfree client secret and the Moneyhash API key are masked in API responses (last 3 characters), like every other provider secret.
+
+</Update>
+
 <Update label="November 23, 2026">
 
 ## Customer tokens: the browser reads one customer's billing state (Core 11.59.0, Engine 2.64.0, Node.js 0.44.0, React 0.25.0)

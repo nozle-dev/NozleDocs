@@ -99,7 +99,8 @@ Read a subscription's budgets with [List Customer Budgets](/api/list-customer-bu
   "limit": "500",
   "spent": "412.5",
   "held": "7.5",
-  "remaining": "80",
+  "pending": "2.5",
+  "remaining": "77.5",
   "currency": "USD",
   "period": "billing_period",
   "period_start": "2026-11-01T00:00:00Z",
@@ -112,7 +113,7 @@ Read a subscription's budgets with [List Customer Budgets](/api/list-customer-bu
 }
 ```
 
-Amounts are decimal strings in major units of `currency` (dollars, not cents). `held` is spend reserved by open [budget holds](#exact-caps-with-budget-holds), and `remaining` is `limit` minus `spent` and `held`. `status` is `ok`, `warning` once a threshold below 100 is reached, or `exceeded` once `spent` plus `held` reaches the limit. `counted_from` (Engine 2.38.0) is when `spent` starts: `period_start` once the period's spend has been counted in full, see below.
+Amounts are decimal strings in major units of `currency` (dollars, not cents). `held` is spend reserved by open [budget holds](#exact-caps-with-budget-holds). `pending` (Engine 2.66.1) is the estimated spend of usage already accepted but not yet booked into `spent`. `remaining` is `limit` minus `spent`, `held` and `pending`. `status` is `ok`, `warning` once a threshold below 100 is reached, or `exceeded` once `spent`, `held` and `pending` together reach the limit. `counted_from` (Engine 2.38.0) is when `spent` starts: `period_start` once the period's spend has been counted in full, see below.
 
 ### How fresh `spent` is
 
@@ -134,7 +135,7 @@ A difference smaller than 0.5 % of the spend (at least one minor unit, such as o
 
 **Voided usage.** Voiding a usage event with [`POST /events/{transaction_id}/void`](/api/events#void-an-event) takes its spend off every budget it was counted in within seconds, once, even when the void is retried. Before Engine 2.62.0 the spend stayed until the nightly check, so a customer could be refused or warned too early.
 
-A budget can still be a few seconds behind the latest usage. Budget holds remain the way to hold an exact hard cap under concurrent calls: a hard limit compares `spent` plus open holds with the limit. See [Exact caps with budget holds](#exact-caps-with-budget-holds).
+A budget can still be a few seconds behind the latest usage. From Engine 2.66.1, usage the Engine accepted but has not booked yet counts as `pending`, so a refusal and a warning do not wait for booking to catch up. Usage still on its way to the Engine is not counted. Budget holds remain the way to hold an exact hard cap under concurrent calls: a hard limit compares `spent`, open holds and `pending` with the limit. See [Exact caps with budget holds](#exact-caps-with-budget-holds).
 
 ### Adjustments
 
@@ -158,7 +159,7 @@ Exact per-event spend is recorded from Engine 2.38.0. A period that contains usa
 
 ## Where a hard limit refuses
 
-A hard limit refuses once `spent` plus `held` reaches the limit, on every call that would add spend to it:
+A hard limit refuses once `spent`, `held` and `pending` together reach the limit, on every call that would add spend to it:
 
 | Surface | Answer |
 |---|---|
